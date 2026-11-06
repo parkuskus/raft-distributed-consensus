@@ -1,1 +1,109 @@
-export {};
+export type NodeAddress = { id: string; host: string; port: number };
+export type NodeRole = "LEADER" | "FOLLOWER" | "CANDIDATE" | "LEARNER";
+
+export type LogEntry = {
+  index: number;
+  term: number;
+  type: "command" | "config" | "noop";
+  command?: string;
+  args?: string[];
+  clientId?: string;
+  seq?: number;
+  config?: unknown;
+};
+
+export type AppendEntriesRequest = {
+  term: number;
+  leaderId: string;
+  prevLogIndex: number;
+  prevLogTerm: number;
+  entries: LogEntry[];
+  leaderCommit: number;
+};
+export type AppendEntriesResponse = {
+  term: number;
+  success: boolean;
+  matchIndex: number;
+};
+
+export type RequestVoteRequest = {
+  term: number;
+  candidateId: string;
+  lastLogIndex: number;
+  lastLogTerm: number;
+};
+export type RequestVoteResponse = { term: number; voteGranted: boolean };
+
+export type ExecuteRequest = {
+  command: "ping" | "get" | "set" | "strln" | "del" | "append";
+  args: string[];
+  clientId: string;
+  seq: number;
+};
+export type ClientResponse<T> =
+  | { ok: true; result: T }
+  | { ok: false; error: string; leader?: NodeAddress | null };
+export type ExecuteResponse = ClientResponse<unknown>;
+export type RequestLogResponse = ClientResponse<{
+  log: LogEntry[];
+  commitIndex: number;
+}>;
+
+export type ClusterChangeRequest = { address: NodeAddress };
+export type ClusterChangeResponse = ClientResponse<{
+  phase?: "learner" | "joint" | "final";
+}>;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isNonNegativeInteger = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+
+export function isNodeAddress(value: unknown): value is NodeAddress {
+  return isRecord(value) && typeof value.id === "string" && value.id.length > 0 &&
+    typeof value.host === "string" && value.host.length > 0 &&
+    Number.isInteger(value.port) && Number(value.port) >= 1 && Number(value.port) <= 65535;
+}
+
+export function isLogEntry(value: unknown): value is LogEntry {
+  if (!isRecord(value) || !isNonNegativeInteger(value.index) || !isNonNegativeInteger(value.term) ||
+      !["command", "config", "noop"].includes(String(value.type))) return false;
+  return (value.command === undefined || typeof value.command === "string") &&
+    (value.args === undefined || (Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string"))) &&
+    (value.clientId === undefined || typeof value.clientId === "string") &&
+    (value.seq === undefined || isNonNegativeInteger(value.seq));
+}
+
+export function isAppendEntriesResponse(value: unknown): value is AppendEntriesResponse {
+  return isRecord(value) && isNonNegativeInteger(value.term) &&
+    typeof value.success === "boolean" && isNonNegativeInteger(value.matchIndex);
+}
+
+export function isRequestVoteResponse(value: unknown): value is RequestVoteResponse {
+  return isRecord(value) && isNonNegativeInteger(value.term) && typeof value.voteGranted === "boolean";
+}
+
+export function isClientResponse<T>(
+  value: unknown,
+  isResult: (result: unknown) => result is T,
+): value is ClientResponse<T> {
+  if (!isRecord(value) || typeof value.ok !== "boolean") return false;
+  if (value.ok) return "result" in value && isResult(value.result);
+  return typeof value.error === "string" &&
+    (value.leader === undefined || value.leader === null || isNodeAddress(value.leader));
+}
+
+export function isExecuteResponse(value: unknown): value is ExecuteResponse {
+  return isClientResponse(value, (_result): _result is unknown => true);
+}
+
+export function isRequestLogResponse(value: unknown): value is RequestLogResponse {
+  return isClientResponse(value, (result): result is { log: LogEntry[]; commitIndex: number } =>
+    isRecord(result) && Array.isArray(result.log) && result.log.every(isLogEntry) &&
+    isNonNegativeInteger(result.commitIndex));
+}
+
+export function isClusterChangeResponse(value: unknown): value is ClusterChangeResponse {
+  return isClientResponse(value, (result): result is { phase?: "learner" | "joint" | "final" } =>
+    isRecord(result) && (result.phase === undefined ||
+      result.phase === "learner" || result.phase === "joint" || result.phase === "final"));
+}

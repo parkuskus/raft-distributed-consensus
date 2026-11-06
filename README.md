@@ -22,7 +22,7 @@ npm run server
 npm run client
 ```
 
-Pada tahap fondasi saat ini, perintah server hanya memastikan workspace TypeScript dapat dijalankan. HTTP transport dan endpoint Raft akan ditambahkan pada tahap berikutnya. Client saat ini hanya berupa kerangka Vite/React untuk Jason kembangkan.
+Server saat ini menyediakan kontrak HTTP, KVStore, logger, dan penyimpanan state Raft atomik. `npm run server` memuat `data/raft-state.json` (atau `RAFT_STATE_PATH`) dan menampilkan log scaffold; server HTTP serta lifecycle Raft akan disambungkan pada tahap heartbeat berikutnya. File state yang rusak membuat startup gagal—jangan dihapus otomatis. Client masih berupa kerangka Vite/React untuk Jason kembangkan.
 
 ## Pemeriksaan
 
