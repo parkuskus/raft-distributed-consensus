@@ -1,0 +1,6 @@
+/docs/
+/extra/
+node_modules/
+dist/
+.env
+*.tsbuildinfo

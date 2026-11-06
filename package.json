@@ -1,0 +1,25 @@
+{
+  "name": "tugas-besar-if3130-raft",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "server": "npm run dev --workspace @raft/server --",
+    "client": "npm run dev --workspace @raft/client --",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspace @raft/shared && npm run typecheck --workspace @raft/server && npm run typecheck --workspace @raft/client"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}
