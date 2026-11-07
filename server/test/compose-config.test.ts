@@ -19,6 +19,9 @@ test("Compose services resolve the cluster config from the workspace working dir
     services: Record<string, { environment: Record<string, string> }>;
   };
   for (const id of ["node-1", "node-2", "node-3", "node-4"]) {
-    assert.equal(config.services[id].environment.RAFT_CLUSTER_CONFIG, "/app/config/cluster.example.json");
+    const environment = config.services[id].environment;
+    assert.equal(environment.RAFT_CLUSTER_CONFIG, "/app/config/cluster.example.json");
+    assert.equal(environment.RAFT_HEARTBEAT_INTERVAL_MS, "500");
+    assert.equal(environment.RAFT_RPC_TIMEOUT_MS, "1000");
   }
 });

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createHttpServer } from "./http/server.js";
 import { isNodeAddress, type NodeAddress } from "@raft/shared";
 import { RaftNode } from "./raft/raft-node.js";
+import { readTimingConfig } from "./timing-config.js";
 
 function readNodes(path: string): NodeAddress[] {
   const config: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -24,11 +25,13 @@ const nodes = readNodes(configPath);
 const nodeId = process.env.RAFT_NODE_ID ?? nodes[0].id;
 const address = nodes.find((node) => node.id === nodeId);
 if (!address) throw new Error(`Node ${nodeId} is not in cluster config ${configPath}`);
+const timing = readTimingConfig(process.env);
 
 const raft = new RaftNode({
   address,
   nodes,
   statePath: process.env.RAFT_STATE_PATH ?? `data/${address.id}/raft-state.json`,
+  ...timing,
 });
 const server = createHttpServer({
   appendEntries: (request) => raft.handleAppendEntries(request),

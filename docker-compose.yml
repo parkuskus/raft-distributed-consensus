@@ -8,6 +8,8 @@ x-node: &node
     - NET_ADMIN
   environment: &node-environment
     RAFT_CLUSTER_CONFIG: /app/config/cluster.example.json
+    RAFT_HEARTBEAT_INTERVAL_MS: ${RAFT_HEARTBEAT_INTERVAL_MS:-500}
+    RAFT_RPC_TIMEOUT_MS: ${RAFT_RPC_TIMEOUT_MS:-1000}
   networks:
     - raft
 

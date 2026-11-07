@@ -28,6 +28,14 @@ Invoke-RestMethod -Uri http://127.0.0.1:7002/client/execute -Method Post -Conten
 
 Node 1 harus memberi `PONG` setelah quorum ACK; node 2 memberi `NOT_LEADER` dengan alamat Leader yang diketahui. Belum ada election atau pengalihan otomatis request client.
 
+Timing dapat diubah tanpa mengedit kode. Default sesuai keputusan tim adalah heartbeat `500` ms dan RPC timeout `1000` ms. Set `RAFT_HEARTBEAT_INTERVAL_MS` dan/atau `RAFT_RPC_TIMEOUT_MS` sebagai positive integer sebelum menjalankan Compose; Compose meneruskannya ke semua node. Nilai yang sama dapat diatur di environment saat menjalankan server langsung.
+
+```powershell
+$env:RAFT_HEARTBEAT_INTERVAL_MS = "750"
+$env:RAFT_RPC_TIMEOUT_MS = "1500"
+docker compose up --build -d
+```
+
 ## Uji quorum dan persistence
 
 Untuk memisahkan dua follower dari jaringan Raft sehingga Leader tidak lagi memiliki quorum empat node:
