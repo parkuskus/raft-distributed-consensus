@@ -1,10 +1,10 @@
 {
-  "description": "Contoh konfigurasi lokal; ganti host/port sesuai node.",
+  "description": "Konfigurasi alamat node pada jaringan Docker Compose.",
   "bootstrapLeaderId": "node-1",
   "nodes": [
-    { "id": "node-1", "host": "127.0.0.1", "port": 7001 },
-    { "id": "node-2", "host": "127.0.0.1", "port": 7002 },
-    { "id": "node-3", "host": "127.0.0.1", "port": 7003 },
-    { "id": "node-4", "host": "127.0.0.1", "port": 7004 }
+    { "id": "node-1", "host": "node-1", "port": 7001 },
+    { "id": "node-2", "host": "node-2", "port": 7002 },
+    { "id": "node-3", "host": "node-3", "port": 7003 },
+    { "id": "node-4", "host": "node-4", "port": 7004 }
   ]
 }

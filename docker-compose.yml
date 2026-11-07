@@ -1,0 +1,101 @@
+name: raft-demo
+
+x-node: &node
+  build: .
+  image: raft-demo-server:local
+  init: true
+  cap_add:
+    - NET_ADMIN
+  environment: &node-environment
+    RAFT_CLUSTER_CONFIG: /app/config/cluster.example.json
+  networks:
+    - raft
+
+services:
+  node-1:
+    <<: *node
+    container_name: raft-node-1
+    environment:
+      <<: *node-environment
+      RAFT_NODE_ID: node-1
+      RAFT_STATE_PATH: /app/data/node-1/raft-state.json
+    volumes:
+      - node-1-state:/app/data/node-1
+    ports:
+      - "127.0.0.1:7001:7001"
+
+  node-2:
+    <<: *node
+    container_name: raft-node-2
+    environment:
+      <<: *node-environment
+      RAFT_NODE_ID: node-2
+      RAFT_STATE_PATH: /app/data/node-2/raft-state.json
+    volumes:
+      - node-2-state:/app/data/node-2
+    ports:
+      - "127.0.0.1:7002:7002"
+
+  node-3:
+    <<: *node
+    container_name: raft-node-3
+    environment:
+      <<: *node-environment
+      RAFT_NODE_ID: node-3
+      RAFT_STATE_PATH: /app/data/node-3/raft-state.json
+    volumes:
+      - node-3-state:/app/data/node-3
+    ports:
+      - "127.0.0.1:7003:7003"
+
+  node-4:
+    <<: *node
+    container_name: raft-node-4
+    environment:
+      <<: *node-environment
+      RAFT_NODE_ID: node-4
+      RAFT_STATE_PATH: /app/data/node-4/raft-state.json
+    volumes:
+      - node-4-state:/app/data/node-4
+    ports:
+      - "127.0.0.1:7004:7004"
+
+  node-5:
+    <<: *node
+    container_name: raft-node-5
+    profiles: [membership-demo]
+    command: ["sleep", "infinity"]
+    environment:
+      <<: *node-environment
+      RAFT_NODE_ID: node-5
+      RAFT_STATE_PATH: /app/data/node-5/raft-state.json
+    volumes:
+      - node-5-state:/app/data/node-5
+    ports:
+      - "127.0.0.1:7005:7005"
+
+  node-6:
+    <<: *node
+    container_name: raft-node-6
+    profiles: [membership-demo]
+    command: ["sleep", "infinity"]
+    environment:
+      <<: *node-environment
+      RAFT_NODE_ID: node-6
+      RAFT_STATE_PATH: /app/data/node-6/raft-state.json
+    volumes:
+      - node-6-state:/app/data/node-6
+    ports:
+      - "127.0.0.1:7006:7006"
+
+networks:
+  raft:
+    name: raft-demo-network
+
+volumes:
+  node-1-state:
+  node-2-state:
+  node-3-state:
+  node-4-state:
+  node-5-state:
+  node-6-state:
