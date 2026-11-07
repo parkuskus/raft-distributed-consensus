@@ -1,0 +1,463 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import type { AppendEntriesRequest, ExecuteRequest, NodeAddress } from "@raft/shared";
+import { RaftNode } from "../src/raft/raft-node.ts";
+import { createHttpServer, type HttpHandlers } from "../src/http/server.ts";
+import { loadState, saveState } from "../src/raft/state-store.ts";
+
+async function reserveAddresses(count: number): Promise<NodeAddress[]> {
+  const addresses: NodeAddress[] = [];
+  for (let index = 0; index < count; index++) {
+    const server = createServer();
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    addresses.push({ id: `node-${index + 1}`, host: "127.0.0.1", port: address.port });
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+  return addresses;
+}
+
+function makeNode(address: NodeAddress, nodes: NodeAddress[], directory: string, rpcTimeoutMs = 50) {
+  return new RaftNode({
+    address,
+    nodes,
+    statePath: join(directory, `${address.id}.json`),
+    heartbeatIntervalMs: 25,
+    rpcTimeoutMs,
+  });
+}
+
+function handlersFor(node: RaftNode): HttpHandlers {
+  return {
+    appendEntries: (request) => node.handleAppendEntries(request),
+    requestVote: async () => ({ term: node.currentTerm, voteGranted: false }),
+    execute: (request) => node.execute(request),
+    requestLog: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+    join: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+    add: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+    remove: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+  };
+}
+
+async function listenNode(node: RaftNode): Promise<Server> {
+  const server = createHttpServer(handlersFor(node));
+  server.listen(node.address.port, node.address.host);
+  await once(server, "listening");
+  return server;
+}
+
+async function listenResponse(address: NodeAddress, value: unknown): Promise<Server> {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(value));
+  });
+  server.listen(address.port, address.host);
+  await once(server, "listening");
+  return server;
+}
+
+async function closeServers(servers: Server[]) {
+  await Promise.all(servers.map((server) => new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  })));
+}
+
+function withTempDirectory() {
+  const directory = mkdtempSync(join(tmpdir(), "raft-heartbeat-test-"));
+  return { directory, cleanup: () => rmSync(directory, { recursive: true, force: true }) };
+}
+
+function heartbeat(leader: NodeAddress, term: number): AppendEntriesRequest {
+  return {
+    term,
+    leaderId: leader.id,
+    prevLogIndex: 0,
+    prevLogTerm: 0,
+    entries: [],
+    leaderCommit: 0,
+  };
+}
+
+async function waitFor(predicate: () => boolean) {
+  const deadline = Date.now() + 500;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(predicate(), true, "condition did not become true before timeout");
+}
+
+test("first configured node starts as Leader and other nodes start as Followers", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const leader = new RaftNode({
+      address: addresses[0],
+      nodes: addresses,
+      statePath: join(directory, "node-1.json"),
+    });
+    const follower = new RaftNode({
+      address: addresses[1],
+      nodes: addresses,
+      statePath: join(directory, "node-2.json"),
+    });
+
+    assert.equal(leader.role, "LEADER");
+    assert.equal(follower.role, "FOLLOWER");
+    assert.deepEqual(follower.leaderAddress, addresses[0]);
+    assert.equal(leader.heartbeatIntervalMs, 500);
+    assert.equal(leader.rpcTimeoutMs, 1000);
+  } finally {
+    cleanup();
+  }
+});
+
+test("accepted empty heartbeat ACK refreshes follower time and Leader identity", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const follower = makeNode(addresses[1], addresses, directory);
+    assert.equal(follower.lastHeartbeatAt, null);
+
+    const first = follower.handleAppendEntries(heartbeat(addresses[0], 0));
+    assert.deepEqual(first, { term: 0, success: true, matchIndex: 0 });
+    const firstTime = follower.lastHeartbeatAt;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const second = follower.handleAppendEntries(heartbeat(addresses[0], 0));
+
+    assert.equal(second.success, true);
+    assert.ok(follower.lastHeartbeatAt! > firstTime!);
+    assert.deepEqual(follower.leaderAddress, addresses[0]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("non-bootstrap leader heartbeat is rejected without refreshing follower", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const follower = makeNode(addresses[1], addresses, directory);
+
+    const response = follower.handleAppendEntries(heartbeat(addresses[1], 1));
+
+    assert.deepEqual(response, { term: 1, success: false, matchIndex: 0 });
+    assert.equal(follower.lastHeartbeatAt, null);
+    assert.equal(follower.currentTerm, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("stale-term heartbeat is rejected and does not refresh liveness", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const statePath = join(directory, "node-2.json");
+    saveState(statePath, { currentTerm: 4, votedFor: "node-3", log: [], commitIndex: 0 });
+    const follower = new RaftNode({ address: addresses[1], nodes: addresses, statePath });
+
+    const response = follower.handleAppendEntries(heartbeat(addresses[0], 3));
+
+    assert.deepEqual(response, { term: 4, success: false, matchIndex: 0 });
+    assert.equal(follower.lastHeartbeatAt, null);
+    assert.equal(loadState(statePath).currentTerm, 4);
+    assert.equal(loadState(statePath).votedFor, "node-3");
+  } finally {
+    cleanup();
+  }
+});
+
+test("heartbeat with entries is not acknowledged before log replication is implemented", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const follower = makeNode(addresses[1], addresses, directory);
+    const request = heartbeat(addresses[0], 0);
+    request.entries = [{ index: 1, term: 0, type: "noop" }];
+
+    const response = follower.handleAppendEntries(request);
+
+    assert.equal(response.success, false);
+    assert.equal(follower.lastHeartbeatAt, null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("higher-term heartbeat persists the term and clears the previous vote before ACK", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const statePath = join(directory, "node-2.json");
+    saveState(statePath, { currentTerm: 1, votedFor: "node-3", log: [], commitIndex: 0 });
+    const follower = new RaftNode({ address: addresses[1], nodes: addresses, statePath });
+
+    const response = follower.handleAppendEntries(heartbeat(addresses[0], 2));
+
+    assert.deepEqual(response, { term: 2, success: true, matchIndex: 0 });
+    assert.equal(follower.currentTerm, 2);
+    assert.deepEqual(loadState(statePath), {
+      currentTerm: 2,
+      votedFor: null,
+      log: [],
+      commitIndex: 0,
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test("higher-term AppendEntries persists term even when it cannot be accepted", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const statePath = join(directory, "node-2.json");
+    saveState(statePath, { currentTerm: 1, votedFor: "node-3", log: [], commitIndex: 0 });
+    const follower = new RaftNode({ address: addresses[1], nodes: addresses, statePath });
+    const request = heartbeat(addresses[0], 2);
+    request.entries = [{ index: 1, term: 2, type: "noop" }];
+
+    const response = follower.handleAppendEntries(request);
+
+    assert.deepEqual(response, { term: 2, success: false, matchIndex: 0 });
+    assert.equal(follower.currentTerm, 2);
+    assert.equal(loadState(statePath).votedFor, null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("failed persistence prevents ACKing a higher-term heartbeat", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const stateDirectory = join(directory, "state");
+    const statePath = join(stateDirectory, "node-2.json");
+    mkdirSync(stateDirectory);
+    saveState(statePath, { currentTerm: 1, votedFor: null, log: [], commitIndex: 0 });
+    const follower = new RaftNode({ address: addresses[1], nodes: addresses, statePath });
+    rmSync(stateDirectory, { recursive: true });
+    writeFileSync(stateDirectory, "blocks directory creation");
+
+    assert.throws(() => follower.handleAppendEntries(heartbeat(addresses[0], 2)));
+    assert.equal(follower.currentTerm, 1);
+    assert.equal(follower.lastHeartbeatAt, null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("bootstrap Leader heartbeat lifecycle refreshes connected Followers", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory));
+  const servers: Server[] = [];
+  try {
+    servers.push(await listenNode(nodes[1]), await listenNode(nodes[2]));
+    await nodes[0].start();
+    await waitFor(() => nodes[1].lastHeartbeatAt !== null && nodes[2].lastHeartbeatAt !== null);
+    nodes[0].stopHeartbeat();
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    assert.equal(nodes[1].leaderAddress?.id, addresses[0].id);
+    assert.equal(nodes[2].leaderAddress?.id, addresses[0].id);
+  } finally {
+    nodes.forEach((node) => node.stopHeartbeat());
+    await closeServers(servers);
+    cleanup();
+  }
+});
+
+test("stopHeartbeat prevents further periodic heartbeat delivery", async () => {
+  const addresses = await reserveAddresses(2);
+  const { directory, cleanup } = withTempDirectory();
+  const leader = makeNode(addresses[0], addresses, directory);
+  const follower = makeNode(addresses[1], addresses, directory);
+  const servers: Server[] = [];
+  try {
+    servers.push(await listenNode(follower));
+    await leader.start();
+    await waitFor(() => follower.lastHeartbeatAt !== null);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    leader.stopHeartbeat();
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    const lastHeartbeatAt = follower.lastHeartbeatAt;
+    await new Promise((resolve) => setTimeout(resolve, 75));
+
+    assert.equal(follower.lastHeartbeatAt, lastHeartbeatAt);
+  } finally {
+    leader.stopHeartbeat();
+    await closeServers(servers);
+    cleanup();
+  }
+});
+
+test("Leader ping succeeds with a fresh quorum of three out of four voters", async () => {
+  const addresses = await reserveAddresses(4);
+  const { directory, cleanup } = withTempDirectory();
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory));
+  const servers: Server[] = [];
+  try {
+    servers.push(await listenNode(nodes[1]), await listenNode(nodes[2]));
+
+    assert.deepEqual(await nodes[0].ping(), { ok: true, result: "PONG" });
+    assert.ok(nodes[1].lastHeartbeatAt !== null);
+    assert.ok(nodes[2].lastHeartbeatAt !== null);
+    assert.deepEqual(loadState(join(directory, "node-1.json")), {
+      currentTerm: 0,
+      votedFor: null,
+      log: [],
+      commitIndex: 0,
+    });
+  } finally {
+    nodes.forEach((node) => node.stopHeartbeat());
+    await closeServers(servers);
+    cleanup();
+  }
+});
+
+test("higher-term peer response steps down bootstrap Leader and persists the term", async () => {
+  const addresses = await reserveAddresses(4);
+  const { directory, cleanup } = withTempDirectory();
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 50));
+  const servers: Server[] = [];
+  try {
+    servers.push(await listenNode(nodes[1]));
+    servers.push(await listenResponse(addresses[2], { term: 2, success: false, matchIndex: 0 }));
+
+    assert.deepEqual(await nodes[0].ping(), {
+      ok: false,
+      error: "NOT_LEADER",
+      leader: null,
+    });
+    assert.equal(nodes[0].role, "FOLLOWER");
+    assert.equal(nodes[0].currentTerm, 2);
+    assert.equal(loadState(join(directory, "node-1.json")).currentTerm, 2);
+  } finally {
+    nodes.forEach((node) => node.stopHeartbeat());
+    await closeServers(servers);
+    cleanup();
+  }
+});
+
+test("bootstrap node remains a Follower after restart at a higher persisted term", async () => {
+  const addresses = await reserveAddresses(4);
+  const { directory, cleanup } = withTempDirectory();
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 50));
+  const servers: Server[] = [];
+  try {
+    servers.push(await listenResponse(addresses[1], { term: 2, success: false, matchIndex: 0 }));
+    servers.push(await listenResponse(addresses[2], { term: 2, success: false, matchIndex: 0 }));
+    assert.equal((await nodes[0].ping()).error, "NOT_LEADER");
+
+    const restarted = makeNode(addresses[0], addresses, directory);
+
+    assert.equal(restarted.currentTerm, 2);
+    assert.equal(restarted.role, "FOLLOWER");
+    assert.deepEqual(await restarted.ping(), {
+      ok: false,
+      error: "NOT_LEADER",
+      leader: null,
+    });
+  } finally {
+    nodes.forEach((node) => node.stopHeartbeat());
+    await closeServers(servers);
+    cleanup();
+  }
+});
+
+test("cluster startup rejects duplicate host/port voter endpoints", () => {
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const configPath = join(directory, "cluster.json");
+    const address = { id: "node-1", host: "127.0.0.1", port: 7001 };
+    writeFileSync(configPath, JSON.stringify({ nodes: [address, { ...address, id: "node-2" }] }));
+    const result = spawnSync(process.execPath, [
+      "node_modules/tsx/dist/cli.mjs",
+      "server/src/main.ts",
+    ], {
+      cwd: join(process.cwd(), ".."),
+      env: { ...process.env, RAFT_CLUSTER_CONFIG: configPath },
+      encoding: "utf8",
+      timeout: 3000,
+    });
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Invalid cluster config/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("Leader ping returns NO_QUORUM when only two of four voters respond", async () => {
+  const addresses = await reserveAddresses(4);
+  const { directory, cleanup } = withTempDirectory();
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 25));
+  const servers: Server[] = [];
+  try {
+    servers.push(await listenNode(nodes[1]));
+
+    assert.deepEqual(await nodes[0].ping(), { ok: false, error: "NO_QUORUM" });
+  } finally {
+    nodes.forEach((node) => node.stopHeartbeat());
+    await closeServers(servers);
+    cleanup();
+  }
+});
+
+test("execute returns NOT_LEADER with the known Leader address on Followers", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  try {
+    const follower = makeNode(addresses[1], addresses, directory);
+    const request: ExecuteRequest = { command: "ping", args: [], clientId: "client-a", seq: 1 };
+
+    assert.deepEqual(await follower.execute(request), {
+      ok: false,
+      error: "NOT_LEADER",
+      leader: addresses[0],
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test("HTTP execute returns PONG only from the bootstrap Leader and redirects Followers", async () => {
+  const addresses = await reserveAddresses(3);
+  const { directory, cleanup } = withTempDirectory();
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory));
+  const servers: Server[] = [];
+  try {
+    for (const node of nodes) servers.push(await listenNode(node));
+    const request: ExecuteRequest = { command: "ping", args: [], clientId: "client-a", seq: 1 };
+    const leaderResponse = await fetch(`http://${addresses[0].host}:${addresses[0].port}/client/execute`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    const followerResponse = await fetch(`http://${addresses[1].host}:${addresses[1].port}/client/execute`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
+
+    assert.deepEqual(await leaderResponse.json(), { ok: true, result: "PONG" });
+    assert.deepEqual(await followerResponse.json(), {
+      ok: false,
+      error: "NOT_LEADER",
+      leader: addresses[0],
+    });
+  } finally {
+    nodes.forEach((node) => node.stopHeartbeat());
+    await closeServers(servers);
+    cleanup();
+  }
+});

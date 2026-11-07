@@ -22,7 +22,7 @@ npm run server
 npm run client
 ```
 
-Server saat ini menyediakan kontrak HTTP, KVStore, logger, dan penyimpanan state Raft atomik. `npm run server` memuat `data/raft-state.json` (atau `RAFT_STATE_PATH`) dan menampilkan log scaffold; server HTTP serta lifecycle Raft akan disambungkan pada tahap heartbeat berikutnya. File state yang rusak membuat startup gagal—jangan dihapus otomatis. Client masih berupa kerangka Vite/React untuk Jason kembangkan.
+Server menyediakan kontrak HTTP, KVStore, logger, penyimpanan state Raft atomik, bootstrap Leader, heartbeat, dan quorum `ping`. Secara default `npm run server` menjalankan `node-1` memakai `config/cluster.example.json`; jalankan proses di terminal terpisah untuk `node-2`, `node-3`, dan `node-4` dengan `RAFT_NODE_ID` (contoh PowerShell: `$env:RAFT_NODE_ID="node-2"; npm run server`). `RAFT_CLUSTER_CONFIG` memilih file cluster lain, sedangkan state disimpan per node di `data/<node-id>/raft-state.json` atau di jalur `RAFT_STATE_PATH`. File state yang rusak membuat startup gagal—jangan dihapus otomatis. API server: `POST /raft/append-entries`, `POST /raft/request-vote`, `POST /client/execute`, dan `GET /client/request-log`; hanya AppendEntries heartbeat dan `ping` yang aktif, sementara election, replikasi command, request-log, membership, dan client React tetap tahap berikutnya.
 
 ## Pemeriksaan
 
