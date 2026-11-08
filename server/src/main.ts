@@ -10,11 +10,10 @@ function readNodes(path: string): NodeAddress[] {
   if (typeof config !== "object" || config === null || Array.isArray(config)) {
     throw new Error(`Invalid cluster config in ${path}`);
   }
-  const { nodes, bootstrapLeaderId } = config as Record<string, unknown>;
+  const { nodes } = config as Record<string, unknown>;
   if (!Array.isArray(nodes) || nodes.length === 0 || !nodes.every(isNodeAddress) ||
       new Set(nodes.map((node) => node.id)).size !== nodes.length ||
-      new Set(nodes.map((node) => JSON.stringify([node.host.toLowerCase(), node.port]))).size !== nodes.length ||
-      (bootstrapLeaderId !== undefined && bootstrapLeaderId !== nodes[0].id)) {
+      new Set(nodes.map((node) => JSON.stringify([node.host.toLowerCase(), node.port]))).size !== nodes.length) {
     throw new Error(`Invalid cluster config in ${path}`);
   }
   return nodes;
@@ -35,9 +34,9 @@ const raft = new RaftNode({
 });
 const server = createHttpServer({
   appendEntries: (request) => raft.handleAppendEntries(request),
-  requestVote: async () => ({ term: raft.currentTerm, voteGranted: false }),
+  requestVote: (request) => raft.handleRequestVote(request),
   execute: (request) => raft.execute(request),
-  requestLog: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+  requestLog: () => raft.requestLog(),
   join: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
   add: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
   remove: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
@@ -48,8 +47,9 @@ await once(server, "listening");
 await raft.start();
 
 const shutdown = () => {
-  raft.stopHeartbeat();
+  raft.stop();
   server.close();
+  server.closeAllConnections();
 };
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);

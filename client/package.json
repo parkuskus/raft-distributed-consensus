@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "tsx --test",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@raft/shared": "*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
