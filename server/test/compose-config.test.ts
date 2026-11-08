@@ -23,5 +23,7 @@ test("Compose services resolve the cluster config from the workspace working dir
     assert.equal(environment.RAFT_CLUSTER_CONFIG, "/app/config/cluster.example.json");
     assert.equal(environment.RAFT_HEARTBEAT_INTERVAL_MS, "500");
     assert.equal(environment.RAFT_RPC_TIMEOUT_MS, "1000");
+    assert.equal(environment.RAFT_ELECTION_TIMEOUT_MIN_MS, "2000");
+    assert.equal(environment.RAFT_ELECTION_TIMEOUT_MAX_MS, "4000");
   }
 });
