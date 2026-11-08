@@ -1,6 +1,6 @@
 # IF3130 — Tugas Besar Raft
 
-Server Raft menggunakan TypeScript/Node.js 20+, HTTP + JSON, dan npm workspaces. Tahap ini menyediakan empat node awal, bootstrap Leader sementara, heartbeat, quorum `ping`, penyimpanan state lokal, serta konfigurasi demo Docker Compose.
+Server Raft menggunakan TypeScript/Node.js 20+, HTTP + JSON, dan npm workspaces. Saat ini tersedia empat node awal, heartbeat, leader election, quorum `ping`, penolakan + redirect request client, penyimpanan state lokal, client web React, serta konfigurasi demo Docker Compose.
 
 ## Prasyarat
 
@@ -16,7 +16,7 @@ docker compose ps
 docker compose logs -f node-1 node-2 node-3 node-4
 ```
 
-Node pertama adalah bootstrap Leader sementara. Host dapat mengakses port loopback `7001`–`7004`; komunikasi antarnode menggunakan DNS service Compose (`node-1`–`node-4`) dari `config/cluster.example.json`.
+Semua node mulai sebagai Follower. Follower yang tidak menerima heartbeat selama election timeout acak menjadi Candidate, menaikkan term, memilih dirinya sendiri, lalu meminta vote ke node lain; Candidate yang mendapat `floor(n/2) + 1` vote menjadi Leader dan langsung mengirim heartbeat. Host dapat mengakses port loopback `7001`–`7004`; komunikasi antarnode menggunakan DNS service Compose (`node-1`–`node-4`) dari `config/cluster.example.json`.
 
 Contoh PowerShell untuk memanggil `ping` dari host:
 
@@ -26,15 +26,50 @@ Invoke-RestMethod -Uri http://127.0.0.1:7001/client/execute -Method Post -Conten
 Invoke-RestMethod -Uri http://127.0.0.1:7002/client/execute -Method Post -ContentType "application/json" -Body $body
 ```
 
-Node 1 harus memberi `PONG` setelah quorum ACK; node 2 memberi `NOT_LEADER` dengan alamat Leader yang diketahui. Belum ada election atau pengalihan otomatis request client.
+Leader memberi `PONG` setelah quorum ACK; node lain memberi `NOT_LEADER` dengan alamat Leader yang diketahui (`leader: null` jika Leader belum diketahui, misalnya saat election berlangsung). Node tidak pernah meneruskan request client; redirect dilakukan oleh client.
 
-Timing dapat diubah tanpa mengedit kode. Default sesuai keputusan tim adalah heartbeat `500` ms dan RPC timeout `1000` ms. Set `RAFT_HEARTBEAT_INTERVAL_MS` dan/atau `RAFT_RPC_TIMEOUT_MS` sebagai positive integer sebelum menjalankan Compose; Compose meneruskannya ke semua node. Nilai yang sama dapat diatur di environment saat menjalankan server langsung.
+### Leader election
+
+Lihat Leader saat ini dan proses election di log terminal:
+
+```sh
+docker compose logs -f node-1 node-2 node-3 node-4
+docker compose stop node-1      # matikan Leader (ganti dengan Leader saat ini)
+docker compose start node-1     # nyalakan lagi dengan alamat dan state yang sama
+```
+
+Tiga node sisa akan memilih Leader baru dengan term lebih tinggi. Node yang dinyalakan lagi memuat `currentTerm`/`votedFor` dari disk dan kembali sebagai Follower Leader baru.
+
+Timing dapat diubah tanpa mengedit kode. Default sesuai keputusan tim adalah heartbeat `500` ms, RPC timeout `1000` ms, dan election timeout acak `2000`–`4000` ms. Set variabel berikut sebagai positive integer sebelum menjalankan Compose; Compose meneruskannya ke semua node. Nilai yang sama dapat diatur di environment saat menjalankan server langsung.
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `RAFT_HEARTBEAT_INTERVAL_MS` | `500` | Interval heartbeat Leader |
+| `RAFT_RPC_TIMEOUT_MS` | `1000` | Timeout RPC antarnode |
+| `RAFT_ELECTION_TIMEOUT_MIN_MS` | `2000` | Batas bawah election timeout acak (harus > heartbeat) |
+| `RAFT_ELECTION_TIMEOUT_MAX_MS` | `4000` | Batas atas election timeout acak |
 
 ```powershell
 $env:RAFT_HEARTBEAT_INTERVAL_MS = "750"
 $env:RAFT_RPC_TIMEOUT_MS = "1500"
+$env:RAFT_ELECTION_TIMEOUT_MIN_MS = "3000"
+$env:RAFT_ELECTION_TIMEOUT_MAX_MS = "6000"
 docker compose up --build -d
 ```
+
+## Client web
+
+Client React dijalankan dari host, di luar container node:
+
+```sh
+npm install
+npm run client     # buka http://localhost:5173
+```
+
+- Panel **Nodes** berisi alamat node sebagaimana terlihat dari browser (default `http://127.0.0.1:7001`–`7004`). Tambahkan node cadangan di sini saat demo membership. Pilih radio untuk menentukan node tujuan.
+- Perintah dapat dikirim lewat form (command, key, value — value boleh kosong) atau baris perintah dengan bentuk `set 1 A` maupun `set("1", "A")`. `strlen` diterima sebagai alias `strln`; `request_log()` juga dapat diketik.
+- Jika node menjawab `NOT_LEADER`, client mengirim ulang ke Leader yang dilaporkan. Alamat Leader dicocokkan berdasarkan `id` ke daftar Nodes, karena host di dalam Docker (`node-2`) tidak dapat di-resolve dari browser. Jika node tujuan tidak bisa dihubungi atau Leader belum diketahui, client mencoba node lain di daftar. Setiap hop terlihat di History.
+- Tiap tab memiliki `clientId` sendiri (disimpan di `sessionStorage`) dan nomor `seq`. Hanya satu request aktif per tab; `seq` baru naik setelah hasil definitif. Jika hasil belum diketahui (timeout atau `NO_QUORUM`), tombol **Retry** mengirim ulang pasangan `clientId`/`seq` dan payload yang sama. Buka dua tab untuk mengirim request dari dua client hampir bersamaan.
 
 ## Uji quorum dan persistence
 
@@ -104,4 +139,17 @@ docker compose --profile membership-demo config
 bash scripts/test-tc-controls.sh
 ```
 
-Saat ini hanya heartbeat AppendEntries dan `ping` yang aktif. Request vote, replikasi command, request-log, membership, dan client React tetap menjadi pekerjaan lanjutan. Pastikan Docker daemon aktif untuk menjalankan smoke test container; konfirmasi interface `tc` melalui QnA masih pending.
+## Status
+
+Sudah jalan:
+
+- Heartbeat AppendEntries kosong dari Leader dan quorum `ping`.
+- Leader election: election timeout acak, RequestVote paralel, satu vote per term yang di-persist sebelum membalas, penolakan candidate dengan log yang kalah baru (`lastLogTerm`, lalu `lastLogIndex`), step down saat melihat term lebih tinggi, dan split vote ditangani timeout acak. Hanya voter pada konfigurasi yang ikut election.
+- `execute` dan `request-log` pada node bukan Leader dijawab `NOT_LEADER` + alamat Leader.
+- Client React dengan redirect sisi client, retry dengan `clientId`/`seq` yang sama, dan tampilan `request_log`.
+
+Belum:
+
+- Replikasi command (`get`/`set`/`strln`/`del`/`append` di Leader masih `NOT_IMPLEMENTED`), isi `request-log`, deduplikasi di state machine, dan entry `noop` saat Leader baru terpilih. AppendEntries yang membawa entry masih ditolak.
+- Membership change (`/cluster/join`, `/cluster/add`, `/cluster/remove`) dan panel membership di client.
+- Konfirmasi interface `tc` di Docker melalui QnA masih pending. Pastikan Docker daemon aktif untuk menjalankan smoke test container.
