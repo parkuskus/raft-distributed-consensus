@@ -184,18 +184,21 @@ test("stale-term heartbeat is rejected and does not refresh liveness", async () 
   }
 });
 
-test("heartbeat with entries is not acknowledged before log replication is implemented", async () => {
+test("AppendEntries whose prevLogIndex is beyond the Follower log is rejected with a hint", async () => {
   const addresses = await reserveAddresses(3);
   const { directory, cleanup } = withTempDirectory();
   try {
     const follower = makeNode(addresses[1], addresses, directory);
-    const request = heartbeat(addresses[0], 0);
-    request.entries = [{ index: 1, term: 0, type: "noop" }];
+    const request = heartbeat(addresses[0], 1);
+    request.prevLogIndex = 3;
+    request.prevLogTerm = 1;
+    request.entries = [{ index: 4, term: 1, type: "noop" }];
 
     const response = follower.handleAppendEntries(request);
 
-    assert.equal(response.success, false);
+    assert.deepEqual(response, { term: 1, success: false, matchIndex: 0 });
     assert.equal(follower.lastHeartbeatAt, null);
+    assert.equal(follower.log.length, 0);
   } finally {
     cleanup();
   }
@@ -232,7 +235,8 @@ test("higher-term AppendEntries persists term even when it cannot be accepted", 
     saveState(statePath, { currentTerm: 1, votedFor: "node-3", log: [], commitIndex: 0 });
     const follower = new RaftNode({ address: addresses[1], nodes: addresses, statePath });
     const request = heartbeat(addresses[0], 2);
-    request.entries = [{ index: 1, term: 2, type: "noop" }];
+    request.prevLogIndex = 5;
+    request.prevLogTerm = 2;
 
     const response = follower.handleAppendEntries(request);
 
@@ -320,12 +324,10 @@ test("Leader ping succeeds with a fresh quorum of three out of four voters", asy
     assert.deepEqual(await nodes[0].ping(), { ok: true, result: "PONG" });
     assert.ok(nodes[1].lastHeartbeatAt !== null);
     assert.ok(nodes[2].lastHeartbeatAt !== null);
-    assert.deepEqual(loadState(join(directory, "node-1.json")), {
-      currentTerm: 1,
-      votedFor: "node-1",
-      log: [],
-      commitIndex: 0,
-    });
+    const state = loadState(join(directory, "node-1.json"));
+    assert.equal(state.currentTerm, 1);
+    assert.equal(state.votedFor, "node-1");
+    assert.deepEqual(state.log, [{ index: 1, term: 1, type: "noop" }]);
   } finally {
     nodes.forEach((node) => node.stop());
     await closeServers(servers);
