@@ -209,7 +209,8 @@ test("Leader steps down on a higher-term RequestVote", async () => {
     assert.equal(await members[0].node.startElection(), true);
 
     const response = members[0].node.handleRequestVote({
-      term: 5, candidateId: "node-3", lastLogIndex: 0, lastLogTerm: 0,
+      // The new Leader already holds its term-1 noop, so the candidate needs at least that.
+      term: 5, candidateId: "node-3", lastLogIndex: 1, lastLogTerm: 1,
     });
 
     assert.deepEqual(response, { term: 5, voteGranted: true });

@@ -47,7 +47,7 @@ const validators: Record<string, (body: unknown) => boolean> = {
   requestVote: (body) => isRecord(body) && isInteger(body.term) && isString(body.candidateId) &&
     isInteger(body.lastLogIndex) && isInteger(body.lastLogTerm),
   execute: (body) => isRecord(body) &&
-    ["ping", "get", "set", "strln", "del", "append"].includes(String(body.command)) &&
+    ["ping", "get", "set", "strln", "strlen", "del", "append"].includes(String(body.command)) &&
     Array.isArray(body.args) && body.args.every((arg) => typeof arg === "string") &&
     isString(body.clientId) && isInteger(body.seq),
   clusterChange: (body) => isRecord(body) && isAddress(body.address),
@@ -84,7 +84,11 @@ export function createHttpServer(handlers: HttpHandlers): Server {
     },
     "POST /client/execute": {
       method: "POST", validate: validators.execute,
-      handle: (body) => handlers.execute(body as ExecuteRequest),
+      // The demo script says strlen while the spec says strln; both run the same command.
+      handle: (body) => {
+        const request = body as ExecuteRequest;
+        return handlers.execute(String(request.command) === "strlen" ? { ...request, command: "strln" } : request);
+      },
     },
     "GET /client/request-log": {
       method: "GET", handle: () => handlers.requestLog(),

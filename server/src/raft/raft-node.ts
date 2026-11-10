@@ -3,6 +3,7 @@ import type {
   AppendEntriesResponse,
   ClientResponse,
   ExecuteRequest,
+  LogEntry,
   NodeAddress,
   NodeRole,
   RequestLogResponse,
@@ -13,9 +14,18 @@ import { isAppendEntriesResponse, isRequestVoteResponse } from "@raft/shared";
 import { rpc } from "../http/rpc-client.js";
 import { decideVote, hasQuorum, lastLogPosition, quorumSize, randomElectionTimeout } from "./election.js";
 import { logAction } from "./logger.js";
+import { checkPrevLog, entriesAreWellFormed, mergeEntries, nextCommitIndex } from "./replication.js";
 import { loadState, saveState, type RaftPersistentState } from "./state-store.js";
+import { commandArity, StateMachine } from "../app/state-machine.js";
 
 const roleChange = (from: NodeRole) => from === "FOLLOWER" ? "" : `; ${from} -> FOLLOWER`;
+const describe = (entry: LogEntry) => entry.type === "command"
+  ? `${entry.command}(${(entry.args ?? []).map((arg) => JSON.stringify(arg)).join(", ")})`
+  : entry.type;
+const range = (from: number, to: number) => from === to ? `#${from}` : `#${from}..#${to}`;
+const maxEntriesPerRpc = 64;
+
+type SendOutcome = "success" | "mismatch" | "failed";
 
 type RaftNodeOptions = {
   address: NodeAddress;
@@ -42,8 +52,13 @@ export class RaftNode {
   private running = false;
   private heartbeatTimer: NodeJS.Timeout | undefined;
   private electionTimer: NodeJS.Timeout | undefined;
-  private heartbeatInFlight = false;
   private leaderId: string | null = null;
+  private readonly stateMachine = new StateMachine();
+  private lastApplied = 0;
+  private readonly nextIndex = new Map<string, number>();
+  private readonly matchIndex = new Map<string, number>();
+  private readonly replicating = new Set<string>();
+  private readonly waiters = new Map<number, (response: ClientResponse<unknown>) => void>();
   leaderAddress: NodeAddress | null = null;
   lastHeartbeatAt: number | null = null;
 
@@ -77,6 +92,18 @@ export class RaftNode {
     return this.state.votedFor;
   }
 
+  get commitIndex(): number {
+    return this.state.commitIndex;
+  }
+
+  get log(): readonly LogEntry[] {
+    return this.state.log;
+  }
+
+  get store() {
+    return this.stateMachine.store;
+  }
+
   // Membership change replaces this with the active (possibly joint) configuration.
   get voterIds(): string[] {
     return this.nodes.map((node) => node.id);
@@ -92,7 +119,10 @@ export class RaftNode {
 
   async start(): Promise<void> {
     this.running = true;
-    logAction(this.address, this.currentRole, `started at term ${this.currentTerm}`);
+    logAction(this.address, this.currentRole,
+      `started at term ${this.currentTerm} with ${this.state.log.length} log entries (commitIndex ${this.state.commitIndex})`);
+    // The KVStore is in-memory, so rebuild it from the persisted committed prefix.
+    this.applyCommitted();
     this.resetElectionTimer();
   }
 
@@ -185,9 +215,17 @@ export class RaftNode {
     this.clearElectionTimer();
     logAction(this.address, this.currentRole,
       `won election for term ${this.currentTerm} with ${votes}/${this.voterIds.length} votes`);
+    for (const peer of this.peers) {
+      this.nextIndex.set(peer.id, this.state.log.length + 1);
+      this.matchIndex.set(peer.id, 0);
+    }
+    // A current-term noop lets entries from earlier terms commit (Raft §5.4.2).
+    const index = this.appendToLog({ type: "noop" });
+    logAction(this.address, this.currentRole, `appended noop #${index} for term ${this.currentTerm}`);
+    this.advanceCommitIndex();
     this.stopHeartbeat();
-    void this.sendPeriodicHeartbeat();
-    this.heartbeatTimer = setInterval(() => void this.sendPeriodicHeartbeat(), this.heartbeatIntervalMs);
+    this.replicateToPeers();
+    this.heartbeatTimer = setInterval(() => this.replicateToPeers(), this.heartbeatIntervalMs);
     this.heartbeatTimer.unref();
   }
 
@@ -197,6 +235,10 @@ export class RaftNode {
     this.leaderId = leaderId;
     this.leaderAddress = this.nodes.find((node) => node.id === leaderId) ?? null;
     this.resetElectionTimer();
+    // Pending entries may still commit under the next Leader; the client retries the same seq there.
+    for (const settle of [...this.waiters.values()]) {
+      settle({ ok: false, error: "NOT_LEADER", leader: this.leaderAddress });
+    }
   }
 
   private observeHigherTerm(term: number, source: string): void {
@@ -233,11 +275,10 @@ export class RaftNode {
   }
 
   handleAppendEntries(request: AppendEntriesRequest): AppendEntriesResponse {
-    const lastEntry = this.state.log[this.state.log.length - 1];
-    const fail = (): AppendEntriesResponse => ({
+    const fail = (hint = this.state.log.length): AppendEntriesResponse => ({
       term: this.currentTerm,
       success: false,
-      matchIndex: lastEntry?.index ?? 0,
+      matchIndex: hint,
     });
     if (!Number.isSafeInteger(request.term) || request.term < 0 || request.term < this.currentTerm) return fail();
 
@@ -255,23 +296,30 @@ export class RaftNode {
       this.resetElectionTimer();
     }
 
-    // shortcut: entries stay rejected until log replication is implemented.
-    if (request.entries.length !== 0 ||
-        !Number.isSafeInteger(request.prevLogIndex) || request.prevLogIndex < 0 ||
+    if (!Number.isSafeInteger(request.prevLogIndex) || request.prevLogIndex < 0 ||
         !Number.isSafeInteger(request.prevLogTerm) || request.prevLogTerm < 0 ||
-        !Number.isSafeInteger(request.leaderCommit) || request.leaderCommit < 0) return fail();
+        !Number.isSafeInteger(request.leaderCommit) || request.leaderCommit < 0 ||
+        !entriesAreWellFormed(request.entries, request.prevLogIndex, request.prevLogTerm, request.term)) return fail();
 
-    const matchedEntry = request.prevLogIndex === 0
-      ? undefined
-      : this.state.log[request.prevLogIndex - 1];
-    if ((request.prevLogIndex === 0 && request.prevLogTerm !== 0) ||
-        (request.prevLogIndex > 0 && matchedEntry?.term !== request.prevLogTerm)) return fail();
+    const check = checkPrevLog(this.state.log, this.state.commitIndex, request.prevLogIndex, request.prevLogTerm);
+    if (!check.ok) {
+      logAction(this.address, this.currentRole,
+        `log mismatch at prevLogIndex ${request.prevLogIndex} from ${request.leaderId}; asking to resend after #${check.hint}`);
+      return fail(check.hint);
+    }
 
-    const commitIndex = Math.max(this.state.commitIndex, Math.min(request.leaderCommit, request.prevLogIndex));
-    if (commitIndex !== this.state.commitIndex) this.persist({ ...this.state, commitIndex });
+    const log = mergeEntries(this.state.log, request.entries);
+    const lastNewIndex = request.prevLogIndex + request.entries.length;
+    const commitIndex = Math.max(this.state.commitIndex, Math.min(request.leaderCommit, lastNewIndex));
+    if (log !== this.state.log || commitIndex !== this.state.commitIndex) {
+      this.persist({ ...this.state, log: [...log], commitIndex });
+    }
     this.lastHeartbeatAt = Date.now();
-    logAction(this.address, this.currentRole, `heartbeat accepted from ${request.leaderId} (term ${this.currentTerm})`);
-    return { term: this.currentTerm, success: true, matchIndex: request.prevLogIndex };
+    logAction(this.address, this.currentRole, request.entries.length === 0
+      ? `heartbeat accepted from ${request.leaderId} (term ${this.currentTerm})`
+      : `appended ${range(request.entries[0].index, lastNewIndex)} from ${request.leaderId} (term ${this.currentTerm})`);
+    this.applyCommitted();
+    return { term: this.currentTerm, success: true, matchIndex: lastNewIndex };
   }
 
   private redirect<T>(operation: string): ClientResponse<T> {
@@ -284,18 +332,35 @@ export class RaftNode {
   async execute(request: ExecuteRequest): Promise<ClientResponse<unknown>> {
     if (this.currentRole !== "LEADER") return this.redirect(`execute ${request.command}`);
     if (request.command === "ping") return this.ping();
-    return { ok: false, error: "NOT_IMPLEMENTED" };
+    const { command } = request;
+    if (request.args.length !== commandArity[command]) return { ok: false, error: "BAD_REQUEST" };
+
+    // Reads go through the log too, so every answer reflects a majority-committed state (R5, R9).
+    const index = this.appendToLog({
+      type: "command", command, args: request.args, clientId: request.clientId, seq: request.seq,
+    });
+    logAction(this.address, this.currentRole,
+      `appended #${index} ${describe(this.state.log[index - 1])} from client ${request.clientId} seq ${request.seq}`);
+    const response = this.waitForApply(index);
+    this.advanceCommitIndex();
+    this.replicateToPeers();
+    return response;
   }
 
   async requestLog(): Promise<RequestLogResponse> {
     if (this.currentRole !== "LEADER") return this.redirect("request_log");
-    return { ok: false, error: "NOT_IMPLEMENTED" };
+    logAction(this.address, this.currentRole,
+      `serving request_log (${this.state.log.length} entries, commitIndex ${this.state.commitIndex})`);
+    return { ok: true, result: { log: this.state.log, commitIndex: this.state.commitIndex } };
   }
 
   async ping(): Promise<ClientResponse<"PONG">> {
     if (this.currentRole !== "LEADER") return this.redirect("ping");
-    const acknowledged = await this.probeVoters();
+    const outcomes = await Promise.all(this.peers.map(async (peer) =>
+      [peer.id, await this.sendAppendEntries(peer)] as const));
     if (this.currentRole !== "LEADER") return this.redirect("ping");
+    const acknowledged = new Set([this.address.id,
+      ...outcomes.filter(([, outcome]) => outcome !== "failed").map(([id]) => id)]);
     const quorum = quorumSize(this.voterIds.length);
     if (!hasQuorum(acknowledged, this.voterIds)) {
       logAction(this.address, this.currentRole, `ping unavailable (${acknowledged.size}/${quorum} quorum)`);
@@ -305,54 +370,115 @@ export class RaftNode {
     return { ok: true, result: "PONG" };
   }
 
-  private async sendPeriodicHeartbeat(): Promise<void> {
-    if (this.heartbeatInFlight || this.currentRole !== "LEADER") return;
-    this.heartbeatInFlight = true;
-    try {
-      await this.probeVoters();
-    } catch (error) {
-      logAction(this.address, this.currentRole, `heartbeat round failed (${String(error)})`);
-    } finally {
-      this.heartbeatInFlight = false;
+  private appendToLog(fields: Omit<LogEntry, "index" | "term">): number {
+    const index = this.state.log.length + 1;
+    this.persist({ ...this.state, log: [...this.state.log, { index, term: this.currentTerm, ...fields }] });
+    return index;
+  }
+
+  private waitForApply(index: number): Promise<ClientResponse<unknown>> {
+    return new Promise((resolve) => {
+      const settle = (response: ClientResponse<unknown>) => {
+        clearTimeout(timer);
+        this.waiters.delete(index);
+        resolve(response);
+      };
+      // Outcome unknown: the entry may still commit later, so the client retries the same seq.
+      const timer = setTimeout(() => {
+        logAction(this.address, this.currentRole, `#${index} not committed in time; answering NO_QUORUM`);
+        settle({ ok: false, error: "NO_QUORUM" });
+      }, this.electionTimeoutMinMs);
+      this.waiters.set(index, settle);
+    });
+  }
+
+  private advanceCommitIndex(): void {
+    if (this.currentRole !== "LEADER") return;
+    const commitIndex = nextCommitIndex(this.state.log, this.state.commitIndex, this.currentTerm, this.voterIds,
+      (id) => id === this.address.id ? this.state.log.length : this.matchIndex.get(id) ?? 0);
+    if (commitIndex === this.state.commitIndex) return;
+    const from = this.state.commitIndex + 1;
+    this.persist({ ...this.state, commitIndex });
+    logAction(this.address, this.currentRole, `committed ${range(from, commitIndex)} (majority ACK)`);
+    this.applyCommitted();
+  }
+
+  private applyCommitted(): void {
+    while (this.lastApplied < this.state.commitIndex) {
+      const entry = this.state.log[this.lastApplied++];
+      const response = this.stateMachine.apply(entry) ?? { ok: true, result: null };
+      if (entry.type === "command") {
+        logAction(this.address, this.currentRole, `applied #${entry.index} ${describe(entry)} -> ${
+          response.ok ? JSON.stringify(response.result) : response.error}`);
+      }
+      this.waiters.get(entry.index)?.(response);
     }
   }
 
-  private async probeVoters(): Promise<Set<string>> {
+  private replicateToPeers(): void {
+    if (this.currentRole !== "LEADER") return;
+    for (const peer of this.peers) void this.replicate(peer);
+  }
+
+  // One loop per peer: keeps sending until the peer catches up, so entries queued meanwhile go as one batch.
+  private async replicate(peer: NodeAddress): Promise<void> {
+    if (this.replicating.has(peer.id)) return;
+    this.replicating.add(peer.id);
+    const term = this.currentTerm;
+    try {
+      while (this.currentRole === "LEADER" && this.currentTerm === term) {
+        const before = this.nextIndex.get(peer.id);
+        const outcome = await this.sendAppendEntries(peer);
+        if (outcome === "failed" || (outcome === "mismatch" && this.nextIndex.get(peer.id) === before)) break;
+        if ((this.nextIndex.get(peer.id) ?? 1) > this.state.log.length) break;
+      }
+    } catch (error) {
+      logAction(this.address, this.currentRole, `replication to ${peer.id} failed (${String(error)})`);
+    } finally {
+      this.replicating.delete(peer.id);
+    }
+  }
+
+  private async sendAppendEntries(peer: NodeAddress): Promise<SendOutcome> {
+    const term = this.currentTerm;
+    const nextIndex = Math.min(this.nextIndex.get(peer.id) ?? 1, this.state.log.length + 1);
+    const prevLogIndex = nextIndex - 1;
+    const entries = this.state.log.slice(prevLogIndex, prevLogIndex + maxEntriesPerRpc);
     const request: AppendEntriesRequest = {
-      term: this.currentTerm,
+      term,
       leaderId: this.address.id,
-      prevLogIndex: 0,
-      prevLogTerm: 0,
-      entries: [],
+      prevLogIndex,
+      prevLogTerm: this.state.log[prevLogIndex - 1]?.term ?? 0,
+      entries,
       leaderCommit: this.state.commitIndex,
     };
-    const responses = await Promise.all(this.peers.map(async (peer) => ({
-      peer,
-      result: await rpc(
-        peer,
-        "POST",
-        "/raft/append-entries",
-        request,
-        isAppendEntriesResponse,
-        this.rpcTimeoutMs,
-      ),
-    })));
-    const acknowledged = new Set([this.address.id]);
-    for (const { peer, result } of responses) {
-      if (this.currentRole !== "LEADER" || this.currentTerm !== request.term) break;
-      if (!result.ok) {
-        logAction(this.address, this.currentRole, `heartbeat to ${peer.id} failed (${result.error.kind})`);
-        continue;
-      }
-      if (result.value.term > this.currentTerm) {
-        this.observeHigherTerm(result.value.term, `heartbeat response from ${peer.id}`);
-        break;
-      }
-      if (result.value.success && result.value.term === this.currentTerm) {
-        acknowledged.add(peer.id);
-        logAction(this.address, this.currentRole, `heartbeat ACK from ${peer.id}`);
-      }
+    const kind = entries.length === 0
+      ? "heartbeat"
+      : `AppendEntries ${range(nextIndex, prevLogIndex + entries.length)}`;
+    const result = await rpc(peer, "POST", "/raft/append-entries", request, isAppendEntriesResponse, this.rpcTimeoutMs);
+    if (this.currentRole !== "LEADER" || this.currentTerm !== term) return "failed";
+    if (!result.ok) {
+      logAction(this.address, this.currentRole, `${kind} to ${peer.id} failed (${result.error.kind})`);
+      return "failed";
     }
-    return acknowledged;
+    if (result.value.term > term) {
+      this.observeHigherTerm(result.value.term, `${kind} response from ${peer.id}`);
+      return "failed";
+    }
+    if (result.value.term !== term) return "failed";
+    if (!result.value.success) {
+      const retryFrom = Math.max(1, Math.min(nextIndex - 1, result.value.matchIndex + 1));
+      this.nextIndex.set(peer.id, retryFrom);
+      logAction(this.address, this.currentRole, `${peer.id} rejected ${kind} (log mismatch); retrying from #${retryFrom}`);
+      return "mismatch";
+    }
+    const matchIndex = prevLogIndex + entries.length;
+    this.matchIndex.set(peer.id, Math.max(this.matchIndex.get(peer.id) ?? 0, matchIndex));
+    this.nextIndex.set(peer.id, (this.matchIndex.get(peer.id) ?? 0) + 1);
+    logAction(this.address, this.currentRole, entries.length === 0
+      ? `heartbeat ACK from ${peer.id}`
+      : `${peer.id} ACK ${kind} (matchIndex ${matchIndex})`);
+    this.advanceCommitIndex();
+    return "success";
   }
 }

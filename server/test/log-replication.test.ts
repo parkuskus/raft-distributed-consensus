@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { NodeAddress } from "@raft/shared";
+import { RaftNode } from "../src/raft/raft-node.ts";
+import { createHttpServer } from "../src/http/server.ts";
+
+type Member = { node: RaftNode; server?: Server };
+
+async function reserveAddresses(count: number): Promise<NodeAddress[]> {
+  const addresses: NodeAddress[] = [];
+  for (let index = 0; index < count; index++) {
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    addresses.push({ id: `node-${index + 1}`, host: "127.0.0.1", port: address.port });
+    await new Promise((resolve) => server.close(resolve));
+  }
+  return addresses;
+}
+
+async function listen(node: RaftNode): Promise<Server> {
+  const server = createHttpServer({
+    appendEntries: (request) => node.handleAppendEntries(request),
+    requestVote: (request) => node.handleRequestVote(request),
+    execute: (request) => node.execute(request),
+    requestLog: () => node.requestLog(),
+    join: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+    add: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+    remove: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+  });
+  server.listen(node.address.port, node.address.host);
+  await once(server, "listening");
+  return server;
+}
+
+async function close(member: Member) {
+  member.node.stop();
+  const server = member.server;
+  member.server = undefined;
+  if (!server) return;
+  await new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  });
+}
+
+// Nodes are never start()ed, so no election timer fires; tests pick the Leader with startElection().
+async function withCluster(count: number, run: (members: Member[], make: (index: number) => RaftNode, directory: string) => Promise<void>) {
+  const addresses = await reserveAddresses(count);
+  const directory = mkdtempSync(join(tmpdir(), "raft-replication-test-"));
+  const make = (index: number) => new RaftNode({
+    address: addresses[index],
+    nodes: addresses,
+    statePath: join(directory, `${addresses[index].id}.json`),
+    heartbeatIntervalMs: 25,
+    rpcTimeoutMs: 100,
+    electionTimeoutMinMs: 300,
+    electionTimeoutMaxMs: 400,
+  });
+  const members: Member[] = addresses.map((_, index) => ({ node: make(index) }));
+  try {
+    for (const member of members) member.server = await listen(member.node);
+    await run(members, make, directory);
+  } finally {
+    await Promise.all(members.map(close));
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+let seq = 0;
+async function execute(node: RaftNode, command: string, args: string[], clientId = "client-a") {
+  const response = await fetch(`http://${node.address.host}:${node.address.port}/client/execute`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ command, args, clientId, seq: ++seq }),
+  });
+  return response.json();
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(predicate(), true, "condition did not become true before timeout");
+}
+
+const sameLogAs = (leader: RaftNode, node: RaftNode) =>
+  JSON.stringify(node.log) === JSON.stringify(leader.log) && node.commitIndex === leader.commitIndex;
+
+test("demo log replication: commands on the Leader replicate and apply on every node", async () => {
+  await withCluster(4, async (members) => {
+    const [leader, ...followers] = members.map((member) => member.node);
+    assert.equal(await leader.startElection(), true);
+
+    // D-L1
+    assert.deepEqual(await execute(leader, "set", ["1", "A"]), { ok: true, result: "OK" });
+    assert.deepEqual(await execute(leader, "append", ["1", "BC"]), { ok: true, result: "OK" });
+    assert.deepEqual(await execute(leader, "set", ["2", "SI"]), { ok: true, result: "OK" });
+    assert.deepEqual(await execute(leader, "append", ["2", "S"]), { ok: true, result: "OK" });
+    assert.deepEqual(await execute(leader, "get", ["1"]), { ok: true, result: "ABC" });
+
+    // D-L2: Followers refuse and point at the Leader.
+    assert.deepEqual(await execute(followers[0], "get", ["1"]),
+      { ok: false, error: "NOT_LEADER", leader: leader.address });
+
+    // D-L3: two clients at nearly the same time.
+    const results = await Promise.all([
+      (async () => [await execute(leader, "set", ["ruby-chan", "choco-minto"], "tab-1"),
+        await execute(leader, "append", ["ruby-chan", "-yori-mo-anata"], "tab-1")])(),
+      (async () => [await execute(leader, "set", ["ayumu-chan", "strawberry-flavor"], "tab-2"),
+        await execute(leader, "append", ["ayumu-chan", "-yori-mo-anata"], "tab-2")])(),
+    ]);
+    assert.ok(results.flat().every((result) => result.ok && result.result === "OK"));
+
+    // D-L4 via the Leader, plus every Follower converges to the same log and store.
+    assert.deepEqual(await execute(leader, "get", ["ruby-chan"]), { ok: true, result: "choco-minto-yori-mo-anata" });
+    assert.deepEqual(await execute(leader, "get", ["ayumu-chan"]),
+      { ok: true, result: "strawberry-flavor-yori-mo-anata" });
+    await waitFor(() => followers.every((follower) => sameLogAs(leader, follower)));
+    for (const follower of followers) assert.equal(follower.store.get("2"), "SIS");
+
+    const log = await (await fetch(`http://${leader.address.host}:${leader.address.port}/client/request-log`)).json();
+    assert.equal(log.ok, true);
+    assert.equal(log.result.log[0].type, "noop");
+    assert.equal(log.result.log.length, leader.log.length);
+  });
+});
+
+test("demo election: new Leader keeps committed data and a wiped node catches up", async () => {
+  await withCluster(4, async (members, make, directory) => {
+    assert.equal(await members[0].node.startElection(), true);
+    await execute(members[0].node, "set", ["1", "ABC"]);
+    await execute(members[0].node, "set", ["2", "SIS"]);
+    await waitFor(() => members.every((member) => sameLogAs(members[0].node, member.node)));
+
+    // D-E1/D-E2: the Leader dies and node-2 takes over.
+    await close(members[0]);
+    const leader = members[1].node;
+    assert.equal(await leader.startElection(), true);
+
+    // D-E3 (strlen is the alias used by the demo script)
+    assert.deepEqual(await execute(leader, "strlen", ["1"]), { ok: true, result: 3 });
+    assert.deepEqual(await execute(leader, "strlen", ["2"]), { ok: true, result: 3 });
+    assert.deepEqual(await execute(leader, "del", ["1"]), { ok: true, result: "ABC" });
+    await execute(leader, "append", ["2", "TE"]);
+    await execute(leader, "append", ["2", "R"]);
+
+    // D-E4..E6: node-1 comes back at the same address with an empty log and catches up.
+    rmSync(join(directory, "node-1.json"), { force: true });
+    members[0].node = make(0);
+    members[0].server = await listen(members[0].node);
+    await execute(leader, "set", ["3", ""]);
+    await execute(leader, "append", ["3", "UwU"]);
+    await execute(leader, "append", ["4", "Onii-Chan"]);
+    await execute(leader, "append", ["4", "Daisuki"]);
+    await waitFor(() => sameLogAs(leader, members[0].node));
+    const revived = members[0].node.store;
+    assert.deepEqual([revived.get("1"), revived.get("2"), revived.get("3"), revived.get("4")],
+      ["", "SISTER", "UwU", "Onii-ChanDaisuki"]);
+  });
+});
+
+test("restarted node rebuilds its in-memory store from the persisted committed log", async () => {
+  await withCluster(3, async (members, make) => {
+    assert.equal(await members[0].node.startElection(), true);
+    await execute(members[0].node, "set", ["k", "v"]);
+    await waitFor(() => members[2].node.commitIndex === members[0].node.commitIndex);
+    await close(members[2]);
+
+    const restarted = make(2);
+    await restarted.start();
+    restarted.stop();
+    assert.equal(restarted.store.get("k"), "v");
+  });
+});
+
+test("command is not executed without a majority ACK (R9)", async () => {
+  await withCluster(4, async (members) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    await close(members[2]);
+    await close(members[3]);
+
+    assert.deepEqual(await execute(leader, "set", ["x", "1"]), { ok: false, error: "NO_QUORUM" });
+    assert.equal(leader.store.get("x"), "");
+    assert.equal(leader.log.at(-1)?.command, "set");
+  });
+});
+
+test("retrying the same clientId/seq never applies the command twice", async () => {
+  await withCluster(3, async (members) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    const request = { command: "append" as const, args: ["k", "x"], clientId: "retry", seq: 1 };
+    assert.deepEqual(await leader.execute(request), { ok: true, result: "OK" });
+    assert.deepEqual(await leader.execute(request), { ok: true, result: "OK" });
+    assert.equal(leader.store.get("k"), "x");
+  });
+});

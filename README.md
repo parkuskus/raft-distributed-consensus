@@ -147,9 +147,15 @@ Sudah jalan:
 - Leader election: election timeout acak, RequestVote paralel, satu vote per term yang di-persist sebelum membalas, penolakan candidate dengan log yang kalah baru (`lastLogTerm`, lalu `lastLogIndex`), step down saat melihat term lebih tinggi, dan split vote ditangani timeout acak. Hanya voter pada konfigurasi yang ikut election.
 - `execute` dan `request-log` pada node bukan Leader dijawab `NOT_LEADER` + alamat Leader.
 - Client React dengan redirect sisi client, retry dengan `clientId`/`seq` yang sama, dan tampilan `request_log`.
+- Log replication: `execute` di Leader menambah entry ke log, mereplikasi lewat AppendEntries dengan `nextIndex`/`matchIndex` per follower, lalu menjawab client setelah entry di-commit oleh mayoritas `floor(n/2) + 1` dan diterapkan ke KVStore. `get` dan `strln` juga lewat log; `strlen` diterima sebagai alias.
+- Follower memeriksa `prevLogIndex`/`prevLogTerm`, membuang suffix yang konflik, dan saat menolak mengirim petunjuk `matchIndex` supaya Leader melompati satu term sekaligus. Satu loop replikasi per follower: entry yang masuk selama RPC berjalan dikirim sebagai satu batch (D-L3).
+- Entry `noop` saat Leader baru terpilih, supaya entry dari term lama ikut ter-commit.
+- Deduplikasi `clientId` + `seq` di state machine: retry dengan seq yang sama mengembalikan hasil pertama tanpa eksekusi ulang.
+- Jika commit tidak tercapai dalam `RAFT_ELECTION_TIMEOUT_MIN_MS`, Leader menjawab `NO_QUORUM` (client retry dengan seq sama). Leader yang turun menjawab request yang menunggu dengan `NOT_LEADER`.
+- `request-log` di Leader mengembalikan `{ log, commitIndex }`.
+- Node yang restart membangun ulang KVStore dari log ter-commit yang di-persist; node dengan state kosong mengejar log dari Leader.
 
 Belum:
 
-- Replikasi command (`get`/`set`/`strln`/`del`/`append` di Leader masih `NOT_IMPLEMENTED`), isi `request-log`, deduplikasi di state machine, dan entry `noop` saat Leader baru terpilih. AppendEntries yang membawa entry masih ditolak.
 - Membership change (`/cluster/join`, `/cluster/add`, `/cluster/remove`) dan panel membership di client.
 - Konfirmasi interface `tc` di Docker melalui QnA masih pending. Pastikan Docker daemon aktif untuk menjalankan smoke test container.
