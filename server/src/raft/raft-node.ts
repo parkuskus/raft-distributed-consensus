@@ -168,6 +168,13 @@ export class RaftNode {
     return joint !== undefined && matchedIndex >= joint.index;
   }
 
+  private isAdmittingJoint(entry: LogEntry): boolean {
+    return this.state.admissionIndex !== undefined && entry.index >= this.state.admissionIndex &&
+      (this.state.admissionTerm === undefined || entry.term === this.state.admissionTerm) &&
+      entry.type === "config" && entry.config?.phase === "joint" &&
+      entry.config.newVoters.some((node) => sameAddress(node, this.address));
+  }
+
   private isVoter(id: string): boolean {
     return this.voterIds.includes(id);
   }
@@ -394,10 +401,9 @@ export class RaftNode {
     const lastNewIndex = request.prevLogIndex + request.entries.length;
     const commitIndex = Math.max(this.state.commitIndex, Math.min(request.leaderCommit, lastNewIndex));
     if (!validConfigurationHistory(this.initialNodes, log, commitIndex)) return fail();
-    const admissionIndex = this.state.admissionIndex;
-    const admission = this.state.learner && admissionIndex !== undefined ? log.find((entry) =>
-      entry.type === "config" && entry.index >= admissionIndex && entry.config?.phase === "joint" &&
-      entry.config.newVoters.some((node) => sameAddress(node, this.address))) : undefined;
+    // A shorter heartbeat does not confirm the follower's remaining uncommitted suffix.
+    const admission = this.state.learner ? log.find((entry) =>
+      entry.index <= lastNewIndex && this.isAdmittingJoint(entry)) : undefined;
     if (log !== this.state.log || commitIndex !== this.state.commitIndex || admission) {
       this.persist({ ...this.state, log: [...log], commitIndex, ...(admission ? { learner: false } : {}) });
       if (admission) logAction(this.address, this.currentRole, `joint configuration #${admission.index} received after catch-up; voting enabled`);
@@ -424,13 +430,23 @@ export class RaftNode {
     if (this.state.log.length > 0 && nodeListKey(request.initialNodes) !== nodeListKey(this.initialNodes)) {
       return reject("CLUSTER_MISMATCH");
     }
+    // Retry/reorder must not roll back an admission or demote an already promoted voter.
+    // Older state files lack admissionTerm; their admitting joint entry supplies the term.
+    const admissionIndex = this.state.admissionIndex;
+    const admissionTerm = this.state.admissionTerm ?? (admissionIndex === undefined ? undefined :
+      this.state.log.find((entry) => entry.index >= admissionIndex && entry.config?.phase === "joint" &&
+        entry.config.newVoters.some((node) => sameAddress(node, this.address)))?.term);
+    if (admissionIndex !== undefined && admissionTerm === request.term && request.admissionIndex <= admissionIndex) {
+      logAction(this.address, this.currentRole, `ignored duplicate/older learner admission #${request.admissionIndex} in term ${request.term}`);
+      return { term: this.currentTerm, accepted: true };
+    }
     this.initialNodes = structuredClone(request.initialNodes);
     this.persist({ ...this.state, currentTerm: request.term,
       votedFor: request.term > this.currentTerm ? null : this.state.votedFor,
-      initialNodes: this.initialNodes, learner: true, admissionIndex: request.admissionIndex });
+      initialNodes: this.initialNodes, learner: true, admissionIndex: request.admissionIndex, admissionTerm: request.term });
     this.becomeFollower(request.leader.id);
     this.leaderAddress = request.leader;
-    logAction(this.address, this.currentRole, `admitted as learner; promotion requires a committed configuration at or after #${request.admissionIndex}`);
+    logAction(this.address, this.currentRole, `admitted as learner; promotion requires the joint configuration at or after #${request.admissionIndex}`);
     return { term: this.currentTerm, accepted: true };
   }
 
@@ -733,8 +749,7 @@ export class RaftNode {
           for (const node of nextNodes) { this.retiring.delete(node.id); this.learners.delete(node.id); }
         }
         this.appliedConfiguration = next;
-        if (this.state.learner && this.state.admissionIndex !== undefined && entry.index >= this.state.admissionIndex &&
-            nextNodes.some((node) => sameAddress(node, this.address))) {
+        if (this.state.learner && this.isAdmittingJoint(entry)) {
           this.persist({ ...this.state, learner: false });
           logAction(this.address, this.currentRole, `promoted to voter by committed configuration #${entry.index}`);
         }

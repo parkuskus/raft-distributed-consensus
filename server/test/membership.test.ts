@@ -5,10 +5,10 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { AppendEntriesRequest, NodeAddress } from "@raft/shared";
+import type { AdmitLearnerRequest, AppendEntriesRequest, NodeAddress } from "@raft/shared";
 import { createHttpServer } from "../src/http/server.ts";
 import { RaftNode } from "../src/raft/raft-node.ts";
-import { loadState } from "../src/raft/state-store.ts";
+import { loadState, saveState } from "../src/raft/state-store.ts";
 
 type Member = { node: RaftNode; server?: Server };
 async function listen(node: RaftNode) {
@@ -92,6 +92,57 @@ test("new node remains learner until admitted and caught up, then survives persi
   });
 });
 
+test("delayed admission retries cannot demote a promoted voter, including after restart and readmission", async (context) => {
+  await withCluster(4, 3, async (members, addresses, make, directory) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    const admissions: AdmitLearnerRequest[] = [];
+    const original = members[3].node.handleAdmitLearner.bind(members[3].node);
+    context.mock.method(members[3].node, "handleAdmitLearner", (request: AdmitLearnerRequest) => {
+      admissions.push(structuredClone(request));
+      return original(request);
+    });
+    assert.equal((await leader.add({ address: addresses[3] })).ok, true);
+    await waitFor(() => finalIds(members[3].node, addresses.map((node) => node.id)));
+    const admission = admissions[0];
+    assert.ok(admission);
+    assert.equal(members[3].node.handleAdmitLearner(admission).accepted, true);
+    assert.equal(members[3].node.joinRequest.learner, false);
+    assert.equal(members[3].node.role, "FOLLOWER");
+
+    await close(members[3]);
+    members[3].node = make(3);
+    members[3].server = await listen(members[3].node);
+    await members[3].node.start();
+    assert.equal(members[3].node.handleAdmitLearner(admission).accepted, true);
+    assert.equal(members[3].node.joinRequest.learner, false);
+    assert.equal(members[3].node.role, "FOLLOWER");
+
+    // State written by the previous version has an index but no admission term.
+    await close(members[3]);
+    const path = join(directory, "node-4.json");
+    const state = loadState(path);
+    delete state.admissionTerm;
+    saveState(path, state);
+    members[3].node = make(3);
+    members[3].server = await listen(members[3].node);
+    await members[3].node.start();
+    assert.equal(members[3].node.handleAdmitLearner(admission).accepted, true);
+    assert.equal(members[3].node.joinRequest.learner, false);
+    assert.equal(members[3].node.role, "FOLLOWER");
+
+    assert.equal((await leader.remove({ address: addresses[3] })).ok, true);
+    assert.equal((await leader.add({ address: addresses[3] })).ok, true);
+    await waitFor(() => finalIds(members[3].node, addresses.map((node) => node.id)));
+    const newerIndex = members[3].node.joinRequest.admissionIndex!;
+    assert.ok(newerIndex > admission.admissionIndex);
+    assert.equal(members[3].node.handleAdmitLearner(admission).accepted, true);
+    assert.equal(members[3].node.joinRequest.admissionIndex, newerIndex);
+    assert.equal(members[3].node.joinRequest.learner, false);
+    assert.equal(members[3].node.role, "FOLLOWER");
+  });
+});
+
 test("D-M3 queues remove/add while data requests succeed during learner catch-up", async (context) => {
   await withCluster(6, 4, async (members, addresses) => {
     const leader = members[0].node;
@@ -121,6 +172,75 @@ test("D-M3 queues remove/add while data requests succeed during learner catch-up
       ["joint", "final", "joint", "final", "joint", "final"]);
     await waitFor(() => members[3].node.role === "LEARNER");
     assert.equal(await members[3].node.startElection(), false);
+  });
+});
+
+test("a new Leader may admit at a lower index than an older uncommitted admission", async () => {
+  await withCluster(4, 3, async (members, addresses, _make, directory) => {
+    const learner = members[3].node;
+    const request: AdmitLearnerRequest = { term: 1, address: addresses[3], leader: addresses[0],
+      initialNodes: addresses.slice(0, 3), admissionIndex: 100 };
+    assert.equal(learner.handleAdmitLearner(request).accepted, true);
+    assert.equal(learner.handleAdmitLearner({ ...request, term: 2, leader: addresses[1], admissionIndex: 2 }).accepted, true);
+    assert.equal(learner.joinRequest.admissionIndex, 2);
+    assert.equal(loadState(join(directory, "node-4.json")).admissionTerm, 2);
+    assert.equal(learner.handleAdmitLearner(request).accepted, false);
+    assert.equal(learner.joinRequest.admissionIndex, 2);
+    assert.equal(learner.role, "LEARNER");
+  });
+});
+
+test("readmission waits for its own joint entry instead of promoting from a stale log suffix", async () => {
+  await withCluster(4, 3, async (members, addresses) => {
+    const learner = members[3].node;
+    const admission: AdmitLearnerRequest = { term: 1, address: addresses[3], leader: addresses[0],
+      initialNodes: addresses.slice(0, 3), admissionIndex: 2 };
+    const config = { phase: "joint" as const, oldVoters: addresses.slice(0, 3), newVoters: addresses };
+    assert.equal(learner.handleAdmitLearner(admission).accepted, true);
+    assert.equal(learner.handleAppendEntries({ term: 1, leaderId: addresses[0].id, prevLogIndex: 0, prevLogTerm: 0,
+      entries: [{ index: 1, term: 1, type: "noop" }, { index: 2, term: 1, type: "config", config }], leaderCommit: 1 }).success, true);
+    assert.equal(learner.role, "FOLLOWER");
+
+    // Another Leader won without the uncommitted joint entry and admits at its own tail.
+    assert.equal(learner.handleAdmitLearner({ ...admission, term: 2, leader: addresses[1] }).accepted, true);
+    assert.equal(learner.role, "LEARNER");
+    assert.equal(learner.handleAppendEntries({ term: 2, leaderId: addresses[1].id, prevLogIndex: 1, prevLogTerm: 1,
+      entries: [], leaderCommit: 1 }).success, true);
+    assert.equal(learner.role, "LEARNER");
+    assert.equal(learner.joinRequest.learner, true);
+    // The previous suffix stays until it conflicts; only the new admission's entry promotes.
+    assert.equal(learner.log[1].term, 1);
+    assert.equal(learner.handleAppendEntries({ term: 2, leaderId: addresses[1].id, prevLogIndex: 1, prevLogTerm: 1,
+      entries: [{ index: 2, term: 2, type: "config", config }], leaderCommit: 1 }).success, true);
+    assert.equal(learner.role, "FOLLOWER");
+    assert.equal(learner.joinRequest.learner, false);
+    assert.equal(learner.log[1].term, 2);
+  });
+});
+
+test("new-side majority alone cannot commit a removal or satisfy ping/read quorum", async (context) => {
+  await withCluster(4, 4, async (members, addresses) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    let partitioned = false;
+    for (const member of members.slice(2)) {
+      const original = member.node.handleAppendEntries.bind(member.node);
+      context.mock.method(member.node, "handleAppendEntries", (request: AppendEntriesRequest) => {
+        partitioned ||= request.entries.some((entry) => entry.config?.phase === "joint");
+        return partitioned ? { term: request.term, success: false, matchIndex: 0 } : original(request);
+      });
+    }
+    assert.deepEqual(await leader.remove({ address: addresses[3] }), { ok: false, error: "NO_QUORUM" });
+    assert.equal(leader.configuration.phase, "joint");
+    const joint = leader.log.find((entry) => entry.config?.phase === "joint")!;
+    await waitFor(() => members[1].node.log.some((entry) => entry.index === joint.index));
+    assert.ok(joint.index > leader.commitIndex);
+    // node-1 and node-2 are 2/3 new voters, but only 2/4 old voters.
+    assert.deepEqual(await leader.ping(), { ok: false, error: "NO_QUORUM" });
+    assert.deepEqual(await leader.requestLog(), { ok: false, error: "NO_QUORUM" });
+    assert.deepEqual(await leader.execute({ command: "set", args: ["blocked", "value"], clientId: "partition", seq: 1 }),
+      { ok: false, error: "NO_QUORUM" });
+    assert.equal(leader.store.get("blocked"), "");
   });
 });
 

@@ -21,6 +21,7 @@ export type RaftPersistentState = {
   initialNodes?: NodeAddress[];
   learner?: boolean;
   admissionIndex?: number;
+  admissionTerm?: number;
 };
 
 const initialState = (): RaftPersistentState => ({
@@ -39,7 +40,9 @@ function isState(value: unknown): value is RaftPersistentState {
     Number.isSafeInteger(state.commitIndex) && Number(state.commitIndex) >= 0 &&
     (state.initialNodes === undefined || isNodeList(state.initialNodes)) &&
     (state.learner === undefined || typeof state.learner === "boolean") &&
-    (state.admissionIndex === undefined || (Number.isSafeInteger(state.admissionIndex) && Number(state.admissionIndex) > 0)))) return false;
+    (state.admissionIndex === undefined || (Number.isSafeInteger(state.admissionIndex) && Number(state.admissionIndex) > 0)) &&
+    (state.admissionTerm === undefined || (state.admissionIndex !== undefined && Number.isSafeInteger(state.admissionTerm) &&
+      Number(state.admissionTerm) >= 0 && Number(state.admissionTerm) <= Number(state.currentTerm))))) return false;
   const currentTerm = Number(state.currentTerm);
   const log = state.log as LogEntry[];
   // shortcut: assumes no log compaction; make bounds snapshot-aware when compaction is added.

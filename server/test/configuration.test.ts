@@ -63,11 +63,14 @@ test("persistent state preserves bootstrap voters, learner admission, and an unf
   try {
     const path = join(directory, "state.json");
     saveState(path, { currentTerm: 2, votedFor: null, log, commitIndex: 1,
-      initialNodes: oldVoters, learner: true, admissionIndex: 3 });
+      initialNodes: oldVoters, learner: true, admissionIndex: 3, admissionTerm: 2 });
     const state = loadState(path);
     assert.deepEqual(configurationFromLog(state.initialNodes!, state.log, state.commitIndex), joint);
     assert.equal(state.learner, true);
     assert.equal(state.admissionIndex, 3);
+    assert.equal(state.admissionTerm, 2);
+    assert.throws(() => saveState(path, { ...state, admissionTerm: 3 }), /Invalid Raft state/);
+    assert.throws(() => saveState(path, { ...state, admissionIndex: undefined }), /Invalid Raft state/);
     assert.throws(() => saveState(path, { ...state, log: [log[1]] }), /Invalid Raft state/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
