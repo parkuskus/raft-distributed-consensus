@@ -183,6 +183,8 @@ npm run test:tc
 
 Verifikasi fondasi pada 10 November 2026: 105 test workspace dan self-test `tc` lulus, typecheck serta kedua konfigurasi Compose valid. Empat container diuji pada bridge terpisah; rute RPC seluruhnya melalui `eth0`. RTT ICMP rata-rata berubah dari 0,197 ms menjadi 210,223 ms dengan netem sesuai spek, lalu kembali ke 0,139 ms setelah netem dilepas. Heartbeat, `PONG` dengan quorum, redirect follower, penolakan `PONG` saat hanya dua dari empat voter tersedia, dan pemulihan setelah restart berhasil. Angka RTT bergantung lingkungan; ini hasil pengujian teknis, bukan konfirmasi QnA.
 
+Verifikasi replikasi pada 10 November 2026: 129 test workspace, self-test `tc`, typecheck, dan build produksi client lulus. Uji Docker empat node dengan netem sesuai spek (RTT rata-rata 216,496 ms) meluluskan D-L1–D-L4, termasuk dua client bersamaan dan redirect dari follower berbeda. Prefix log committed sama di keempat node; retry tidak menggandakan mutasi dan payload konflik ditolak. `request_log` menolak saat hanya dua voter tersedia, lalu kembali berhasil setelah node dipulihkan. Test HTTP juga mencakup timeout respons committed, failover, restart dengan state persisten, dan pemulihan hasil retry.
+
 ## Status
 
 Sudah jalan:
@@ -197,7 +199,7 @@ Sudah jalan:
 - Deduplikasi `clientId` + `seq` di state machine: retry dengan command dan args identik mengembalikan hasil pertama tanpa eksekusi ulang. Command/args berbeda untuk pasangan yang sama ditolak dengan `REQUEST_CONFLICT`; sequence yang lebih lama ditolak dengan `STALE_REQUEST`. Replay log committed memulihkan identitas payload serta hasil terakhir tiap client setelah restart.
 - Jika commit tidak tercapai dalam `RAFT_ELECTION_TIMEOUT_MIN_MS`, Leader menjawab `NO_QUORUM` (client retry dengan seq sama). Leader yang turun menjawab request yang menunggu dengan `NOT_LEADER`.
 - `request-log` memakai read barrier sesuai [Raft §8](https://raft.github.io/raft.pdf): tunggu entry current-term committed/applied, kirim heartbeat kosong baru ke voter, lalu tunggu indeks commit yang diamankan sudah applied. ACK term lama atau penolakan log tidak dihitung. Kehilangan quorum menghasilkan `NO_QUORUM`; perubahan role/term selama barrier menghasilkan `NOT_LEADER`. Respons `{ log, commitIndex }` adalah salinan log Leader; client menandai entry committed/uncommitted berdasarkan indeksnya. Beberapa pembacaan boleh menunggu noop yang sama tanpa saling menimpa waiter.
-- Node yang restart membangun ulang KVStore dari log ter-commit yang di-persist; node dengan state kosong mengejar log dari Leader.
+- Node yang restart dengan state persisten membangun ulang KVStore dan session deduplikasi dari log committed, lalu mengejar entry yang tertinggal dari Leader. Test integrasi mencakup request uncommitted yang mendapat `NO_QUORUM` sebelum restart, serta respons committed yang hilang karena timeout sebelum failover dan restart. Retry identik mempertahankan hasil pertama tanpa menerapkan mutasi dua kali; payload konflik tetap ditolak sesudah pemulihan.
 
 Belum:
 
