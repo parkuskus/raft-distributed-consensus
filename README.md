@@ -196,7 +196,7 @@ Sudah jalan:
 - Entry `noop` saat Leader baru terpilih, supaya entry dari term lama ikut ter-commit.
 - Deduplikasi `clientId` + `seq` di state machine: retry dengan command dan args identik mengembalikan hasil pertama tanpa eksekusi ulang. Command/args berbeda untuk pasangan yang sama ditolak dengan `REQUEST_CONFLICT`; sequence yang lebih lama ditolak dengan `STALE_REQUEST`. Replay log committed memulihkan identitas payload serta hasil terakhir tiap client setelah restart.
 - Jika commit tidak tercapai dalam `RAFT_ELECTION_TIMEOUT_MIN_MS`, Leader menjawab `NO_QUORUM` (client retry dengan seq sama). Leader yang turun menjawab request yang menunggu dengan `NOT_LEADER`.
-- `request-log` di Leader mengembalikan `{ log, commitIndex }`.
+- `request-log` memakai read barrier sesuai [Raft §8](https://raft.github.io/raft.pdf): tunggu entry current-term committed/applied, kirim heartbeat kosong baru ke voter, lalu tunggu indeks commit yang diamankan sudah applied. ACK term lama atau penolakan log tidak dihitung. Kehilangan quorum menghasilkan `NO_QUORUM`; perubahan role/term selama barrier menghasilkan `NOT_LEADER`. Respons `{ log, commitIndex }` adalah salinan log Leader; client menandai entry committed/uncommitted berdasarkan indeksnya. Beberapa pembacaan boleh menunggu noop yang sama tanpa saling menimpa waiter.
 - Node yang restart membangun ulang KVStore dari log ter-commit yang di-persist; node dengan state kosong mengejar log dari Leader.
 
 Belum:

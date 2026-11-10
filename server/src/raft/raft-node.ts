@@ -26,6 +26,7 @@ const range = (from: number, to: number) => from === to ? `#${from}` : `#${from}
 const maxEntriesPerRpc = 64;
 
 type SendOutcome = "success" | "mismatch" | "failed";
+type ApplyWaiter = (response: ClientResponse<unknown>) => void;
 
 type RaftNodeOptions = {
   address: NodeAddress;
@@ -58,7 +59,7 @@ export class RaftNode {
   private readonly nextIndex = new Map<string, number>();
   private readonly matchIndex = new Map<string, number>();
   private readonly replicating = new Set<string>();
-  private readonly waiters = new Map<number, (response: ClientResponse<unknown>) => void>();
+  private readonly waiters = new Map<number, Set<ApplyWaiter>>();
   leaderAddress: NodeAddress | null = null;
   lastHeartbeatAt: number | null = null;
 
@@ -242,8 +243,8 @@ export class RaftNode {
     this.leaderAddress = this.nodes.find((node) => node.id === leaderId) ?? null;
     this.resetElectionTimer();
     // Pending entries may still commit under the next Leader; the client retries the same seq there.
-    for (const settle of [...this.waiters.values()]) {
-      settle({ ok: false, error: "NOT_LEADER", leader: this.leaderAddress });
+    for (const group of [...this.waiters.values()]) {
+      for (const settle of [...group]) settle({ ok: false, error: "NOT_LEADER", leader: this.leaderAddress });
     }
   }
 
@@ -355,9 +356,64 @@ export class RaftNode {
 
   async requestLog(): Promise<RequestLogResponse> {
     if (this.currentRole !== "LEADER") return this.redirect("request_log");
+    const term = this.currentTerm;
+    const stillLeader = () => this.currentRole === "LEADER" && this.currentTerm === term;
+
+    // Raft §8: learn the committed prefix by committing an entry from this term first.
+    const currentTermEntry = this.state.log.find((entry) => entry.term === term);
+    if (!currentTermEntry) return { ok: false, error: "NO_QUORUM" };
+    if (this.lastApplied < currentTermEntry.index) {
+      const applied = this.waitForApply(currentTermEntry.index);
+      this.replicateToPeers();
+      await applied;
+      if (!stillLeader()) return this.redirect("request_log");
+      if (this.lastApplied < currentTermEntry.index) return { ok: false, error: "NO_QUORUM" };
+    }
+
+    // Every read needs its own current-term quorum; previous matchIndex values are insufficient.
+    const confirmed = await this.confirmReadQuorum(term);
+    if (!stillLeader()) return this.redirect("request_log");
+    if (!confirmed) return { ok: false, error: "NO_QUORUM" };
+    const safeReadIndex = this.state.commitIndex;
+    if (this.lastApplied < safeReadIndex) await this.waitForApply(safeReadIndex);
+    if (!stillLeader()) return this.redirect("request_log");
+    if (this.lastApplied < safeReadIndex) return { ok: false, error: "NO_QUORUM" };
+
     logAction(this.address, this.currentRole,
-      `serving request_log (${this.state.log.length} entries, commitIndex ${this.state.commitIndex})`);
-    return { ok: true, result: { log: this.state.log, commitIndex: this.state.commitIndex } };
+      `serving request_log after quorum (${this.state.log.length} entries, commitIndex ${this.state.commitIndex})`);
+    return { ok: true, result: { log: structuredClone(this.state.log), commitIndex: this.state.commitIndex } };
+  }
+
+  private async confirmReadQuorum(term: number): Promise<boolean> {
+    const voters = this.voterIds;
+    const index = this.state.commitIndex;
+    const request: AppendEntriesRequest = {
+      term, leaderId: this.address.id, prevLogIndex: index,
+      prevLogTerm: this.state.log[index - 1]?.term ?? 0, entries: [], leaderCommit: index,
+    };
+    logAction(this.address, this.currentRole, `confirming read quorum at #${index} for term ${term}`);
+    const acknowledgments = await Promise.all(this.peers.filter((peer) => voters.includes(peer.id)).map(async (peer) => {
+      const result = await rpc(peer, "POST", "/raft/append-entries", request, isAppendEntriesResponse, this.rpcTimeoutMs);
+      if (!result.ok) {
+        logAction(this.address, this.currentRole, `read heartbeat to ${peer.id} failed (${result.error.kind})`);
+        return [];
+      }
+      if (result.value.term > this.currentTerm) {
+        this.observeHigherTerm(result.value.term, `read heartbeat response from ${peer.id}`);
+      }
+      if (this.currentRole !== "LEADER" || this.currentTerm !== term ||
+          result.value.term !== term || !result.value.success) {
+        logAction(this.address, this.currentRole, `read heartbeat from ${peer.id} did not confirm term ${term}`);
+        return [];
+      }
+      logAction(this.address, this.currentRole, `read heartbeat ACK from ${peer.id} (term ${term})`);
+      return [peer.id];
+    }));
+    const acknowledged = new Set([this.address.id, ...acknowledgments.flat()]);
+    const confirmed = this.currentRole === "LEADER" && this.currentTerm === term && hasQuorum(acknowledged, voters);
+    logAction(this.address, this.currentRole,
+      `read quorum ${confirmed ? "confirmed" : "unavailable"} (${acknowledged.size}/${quorumSize(voters.length)})`);
+    return confirmed;
   }
 
   async ping(): Promise<ClientResponse<"PONG">> {
@@ -383,10 +439,13 @@ export class RaftNode {
   }
 
   private waitForApply(index: number): Promise<ClientResponse<unknown>> {
+    if (this.lastApplied >= index) return Promise.resolve({ ok: true, result: null });
     return new Promise((resolve) => {
+      const group = this.waiters.get(index) ?? new Set<ApplyWaiter>();
       const settle = (response: ClientResponse<unknown>) => {
         clearTimeout(timer);
-        this.waiters.delete(index);
+        group.delete(settle);
+        if (group.size === 0) this.waiters.delete(index);
         resolve(response);
       };
       // Outcome unknown: the entry may still commit later, so the client retries the same seq.
@@ -394,7 +453,8 @@ export class RaftNode {
         logAction(this.address, this.currentRole, `#${index} not committed in time; answering NO_QUORUM`);
         settle({ ok: false, error: "NO_QUORUM" });
       }, this.electionTimeoutMinMs);
-      this.waiters.set(index, settle);
+      group.add(settle);
+      this.waiters.set(index, group);
     });
   }
 
@@ -417,7 +477,7 @@ export class RaftNode {
         logAction(this.address, this.currentRole, `applied #${entry.index} ${describe(entry)} -> ${
           response.ok ? JSON.stringify(response.result) : response.error}`);
       }
-      this.waiters.get(entry.index)?.(response);
+      for (const settle of [...(this.waiters.get(entry.index) ?? [])]) settle(response);
     }
   }
 
