@@ -73,14 +73,14 @@ npm run client     # buka http://localhost:5173
 
 ## Uji quorum dan persistence
 
-Untuk memisahkan dua follower dari jaringan Raft sehingga Leader tidak lagi memiliki quorum empat node:
+Temukan Leader saat ini di log. Pilih **dua follower**, lalu ganti nama container pada contoh berikut sesuai hasil pemeriksaan; contoh ini menganggap Leader bukan node-3/node-4:
 
 ```sh
 docker network disconnect raft-demo-network raft-node-3
 docker network disconnect raft-demo-network raft-node-4
 ```
 
-Panggil `ping` ke `http://127.0.0.1:7001/client/execute`; hasilnya harus gagal (`NO_QUORUM`), bukan `PONG`. Pulihkan koneksi DNS service sebelum melanjutkan:
+Panggil `ping` ke port **Leader yang tadi ditemukan**. Dengan hanya dua dari empat voter terhubung, hasilnya harus gagal (`NO_QUORUM` atau `NOT_LEADER` jika node sudah turun), bukan `PONG`. Pulihkan koneksi DNS service sebelum melanjutkan:
 
 ```sh
 docker network connect --alias node-3 raft-demo-network raft-node-3
@@ -99,16 +99,54 @@ State node disimpan di named volume terpisah per node. Jangan gunakan `docker co
 
 ## Network impairment (`tc`)
 
-Compose memberi setiap container `NET_ADMIN`; image memasang `iproute2`. Script mensyaratkan interface secara eksplisit dan memasang konfigurasi netem `delay 100ms 50ms reorder 8% corrupt 5% duplicate 2% 5% loss 5%`:
+Compose memberi setiap container `NET_ADMIN`; image memasang `iproute2` dan `iputils-ping`. Script mensyaratkan interface secara eksplisit dan memasang konfigurasi netem `delay 100ms 50ms reorder 8% corrupt 5% duplicate 2% 5% loss 5%`.
+
+Periksa rute aktual antar-container pada **keempat node**. `dev` pada keluaran `ip route get` menunjukkan interface yang membawa RPC Raft. Ini berbeda dari `lo` jika RPC melewati bridge Docker:
 
 ```sh
-docker compose exec node-1 ip -br link
-IFACE=SET_AFTER_QNA
-docker compose exec node-1 /app/scripts/tc-add.sh "$IFACE"
-docker compose exec node-1 /app/scripts/tc-del.sh "$IFACE"
+for NODE in node-1 node-2 node-3 node-4; do
+  echo "$NODE"
+  docker compose exec -T "$NODE" sh -c '
+    PEER=node-1
+    [ "$RAFT_NODE_ID" != node-1 ] || PEER=node-2
+    PEER_IP=$(getent ahostsv4 "$PEER" | awk "NR == 1 {print \$1}")
+    ip -4 route get "$PEER_IP"
+  '
+done
 ```
 
-**Konfirmasi QnA interface Docker yang benar sebelum menjalankan impairment.** Jangan mengasumsikan `eth0`; konfigurasi yang keliru dapat memutus konektivitas demo. Selalu jalankan `tc-del.sh` pada interface yang sama untuk membersihkan qdisc.
+Ukur koneksi sebelum memasang netem:
+
+```sh
+docker compose exec -T node-1 ping -n -c 10 -W 2 node-2
+```
+
+Pasang netem di semua node. Contoh berikut menggunakan `eth0` **hanya jika hasil rute keempat node menunjukkan `dev eth0`**; gunakan interface masing-masing jika hasilnya berbeda. `tc-add.sh` memakai `add`, sehingga gagal jika sudah ada root qdisc kustom (misalnya netem dari pemasangan sebelumnya) dan tidak menimpa konfigurasi itu. Jika salah satu pemasangan gagal, bersihkan pemasangan yang berhasil sebelum mencoba lagi.
+
+```sh
+IFACE=eth0
+for NODE in node-1 node-2 node-3 node-4; do
+  docker compose exec -T "$NODE" /app/scripts/tc-add.sh "$IFACE" || break
+done
+for NODE in node-1 node-2 node-3 node-4; do
+  docker compose exec -T "$NODE" tc qdisc show dev "$IFACE"
+done
+docker compose exec -T node-1 ping -n -c 10 -W 2 node-2
+docker compose logs --since 30s node-1 node-2 node-3 node-4
+```
+
+Tunjukkan perubahan RTT dan qdisc `netem` sebelum demo, lalu kirim `ping` aplikasi dari client host ke Leader (harus `PONG`) dan ke follower (harus `NOT_LEADER`, lalu redirect dari client). Ping ICMP membuktikan delay jaringan; `ping` aplikasi membuktikan quorum. Loss/duplicate dari netem boleh tampak pada keluaran ICMP. RTT mencakup perjalanan pergi-pulang melalui kedua interface, sehingga tidak harus tepat 100 ms.
+
+Lepas netem dari **setiap interface yang berhasil dipasang** saat selesai atau jika pemeriksaan gagal. Skrip menghapus root qdisc pada interface yang diberikan, jadi gunakan hanya pada netem yang tadi dipasang:
+
+```sh
+for NODE in node-1 node-2 node-3 node-4; do
+  docker compose exec -T "$NODE" /app/scripts/tc-del.sh "$IFACE"
+done
+docker compose exec -T node-1 ping -n -c 10 -W 2 node-2
+```
+
+Kesesuaian penggunaan interface bridge sebagai pengganti `lo` pada instruksi demo masih perlu dikonfirmasi melalui QnA asisten. Pemeriksaan rute di atas memverifikasi jalur jaringan secara teknis, bukan jawaban QnA.
 
 ## Node cadangan
 
@@ -136,8 +174,12 @@ npm test
 npm run typecheck
 docker compose config
 docker compose --profile membership-demo config
-bash scripts/test-tc-controls.sh
+npm run test:tc
 ```
+
+`npm test` juga menjalankan self-test `tc` sebelum test workspace. Self-test memakai `tc` tiruan: memeriksa executable bit, argumen, parameter netem, dan propagasi error tanpa mengubah jaringan host. Pemeriksaan netem aktual tetap dilakukan di container sesuai langkah di atas.
+
+Verifikasi fondasi pada 10 November 2026: 105 test workspace dan self-test `tc` lulus, typecheck serta kedua konfigurasi Compose valid. Empat container diuji pada bridge terpisah; rute RPC seluruhnya melalui `eth0`. RTT ICMP rata-rata berubah dari 0,197 ms menjadi 210,223 ms dengan netem sesuai spek, lalu kembali ke 0,139 ms setelah netem dilepas. Heartbeat, `PONG` dengan quorum, redirect follower, penolakan `PONG` saat hanya dua dari empat voter tersedia, dan pemulihan setelah restart berhasil. Angka RTT bergantung lingkungan; ini hasil pengujian teknis, bukan konfirmasi QnA.
 
 ## Status
 
