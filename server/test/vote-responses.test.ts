@@ -97,3 +97,16 @@ test("grants from an older term do not count toward the election quorum", async 
   assert.equal(node.currentTerm, 1);
   assert.equal(node.log.length, 0);
 });
+
+test("a stopped node ignores outstanding vote responses and cannot restart its election", async (context) => {
+  const delayed = deferred<RequestVoteResponse>();
+  const { node } = fixture(context, () => delayed.promise);
+  const election = node.startElection();
+  node.stop();
+  delayed.resolve({ term: 5, voteGranted: true });
+
+  assert.equal(await election, false);
+  assert.notEqual(node.role, "LEADER");
+  assert.equal(node.currentTerm, 1);
+  assert.equal(node.log.length, 0);
+});

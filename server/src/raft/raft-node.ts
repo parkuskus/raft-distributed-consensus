@@ -1,6 +1,11 @@
 import type {
   AppendEntriesRequest,
   AppendEntriesResponse,
+  AdmitLearnerRequest,
+  AdmitLearnerResponse,
+  ClusterChangeRequest,
+  ClusterChangeResponse,
+  ClusterConfiguration,
   ClientResponse,
   ExecuteRequest,
   LogEntry,
@@ -10,15 +15,18 @@ import type {
   RequestVoteRequest,
   RequestVoteResponse,
 } from "@raft/shared";
-import { isAppendEntriesResponse, isRequestVoteResponse } from "@raft/shared";
+import { isAdmitLearnerResponse, isAppendEntriesResponse, isNodeAddress, isNodeList, isRequestVoteResponse } from "@raft/shared";
+import { existsSync } from "node:fs";
 import { rpc } from "../http/rpc-client.js";
-import { decideVote, hasQuorum, lastLogPosition, quorumSize, randomElectionTimeout } from "./election.js";
+import { decideVote, lastLogPosition, quorumSize, randomElectionTimeout } from "./election.js";
+import { addressKey, configurationFromLog, configurationHasQuorum, configurationKey, configurationNodes,
+  nodeListKey, sameAddress, validConfigurationHistory } from "./configuration.js";
 import { logAction } from "./logger.js";
 import { checkPrevLog, entriesAreWellFormed, mergeEntries, nextCommitIndex } from "./replication.js";
 import { loadState, saveState, type RaftPersistentState } from "./state-store.js";
 import { commandArity, StateMachine } from "../app/state-machine.js";
 
-const roleChange = (from: NodeRole) => from === "FOLLOWER" ? "" : `; ${from} -> FOLLOWER`;
+const roleChange = (from: NodeRole, to: NodeRole = "FOLLOWER") => from === to ? "" : `; ${from} -> ${to}`;
 const describe = (entry: LogEntry) => entry.type === "command"
   ? `${entry.command}(${(entry.args ?? []).map((arg) => JSON.stringify(arg)).join(", ")})`
   : entry.type;
@@ -37,11 +45,20 @@ type RaftNodeOptions = {
   electionTimeoutMinMs?: number;
   electionTimeoutMaxMs?: number;
   random?: () => number;
+  learner?: boolean;
+  membershipTimeoutMs?: number;
 };
 
 export class RaftNode {
   readonly address: NodeAddress;
-  readonly nodes: NodeAddress[];
+  private initialNodes: NodeAddress[];
+  private appliedConfiguration: ClusterConfiguration;
+  private readonly learners = new Map<string, NodeAddress>();
+  private readonly retiring = new Map<string, { address: NodeAddress; index: number }>();
+  private membershipTail: Promise<void> = Promise.resolve();
+  private readonly membershipRequests = new Map<string, Promise<ClusterChangeResponse>>();
+  private recoveryQueued = false;
+  readonly membershipTimeoutMs: number;
   readonly heartbeatIntervalMs: number;
   readonly rpcTimeoutMs: number;
   readonly electionTimeoutMinMs: number;
@@ -51,6 +68,7 @@ export class RaftNode {
   private state: RaftPersistentState;
   private currentRole: NodeRole = "FOLLOWER";
   private running = false;
+  private stopped = false;
   private heartbeatTimer: NodeJS.Timeout | undefined;
   private electionTimer: NodeJS.Timeout | undefined;
   private leaderId: string | null = null;
@@ -64,11 +82,10 @@ export class RaftNode {
   lastHeartbeatAt: number | null = null;
 
   constructor(options: RaftNodeOptions) {
-    if (options.nodes.length === 0 || !options.nodes.some((node) => node.id === options.address.id)) {
+    if (!isNodeList(options.nodes) || (!options.learner && !options.nodes.some((node) => node.id === options.address.id))) {
       throw new Error("Local node must be included in the configured cluster");
     }
     this.address = { ...options.address };
-    this.nodes = options.nodes.map((node) => ({ ...node }));
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 500;
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? 1000;
     this.electionTimeoutMinMs = options.electionTimeoutMinMs ?? 2000;
@@ -78,7 +95,15 @@ export class RaftNode {
     }
     this.random = options.random ?? Math.random;
     this.statePath = options.statePath;
+    const hasState = existsSync(options.statePath);
     this.state = loadState(options.statePath);
+    this.initialNodes = structuredClone(this.state.initialNodes ?? options.nodes);
+    this.appliedConfiguration = { phase: "final", voters: this.initialNodes };
+    this.membershipTimeoutMs = options.membershipTimeoutMs ?? Math.max(10_000, this.electionTimeoutMaxMs * 4);
+    if (!hasState && options.learner) this.persist({ ...this.state, learner: true, initialNodes: this.initialNodes });
+    const identity = configurationNodes(this.configuration).find((node) => node.id === this.address.id);
+    if (!this.state.learner && identity && !sameAddress(identity, this.address)) throw new Error("Node identity does not match its configured address");
+    this.currentRole = this.canVote ? "FOLLOWER" : "LEARNER";
   }
 
   get role(): NodeRole {
@@ -105,9 +130,36 @@ export class RaftNode {
     return this.stateMachine.store;
   }
 
-  // Membership change replaces this with the active (possibly joint) configuration.
+  get configuration(): ClusterConfiguration {
+    return structuredClone(configurationFromLog(this.initialNodes, this.state.log, this.state.commitIndex));
+  }
+
+  get nodes(): NodeAddress[] {
+    const nodes = new Map([...this.retiring.values()].map(({ address }) => [address.id, address]));
+    for (const node of [...this.learners.values(), ...configurationNodes(this.configuration)]) nodes.set(node.id, node);
+    if (!nodes.has(this.address.id)) nodes.set(this.address.id, this.address);
+    return [...nodes.values()];
+  }
+
   get voterIds(): string[] {
-    return this.nodes.map((node) => node.id);
+    return configurationNodes(this.configuration).map((node) => node.id);
+  }
+
+  get joinRequest(): ClusterChangeRequest {
+    return { address: this.address, learner: Boolean(this.state.learner), admissionIndex: this.state.admissionIndex };
+  }
+
+  private get canVote(): boolean { return !this.state.learner && this.isVoter(this.address.id); }
+
+  private sameLeadership(term: number, configuration?: ClusterConfiguration): boolean {
+    return !this.stopped && this.currentRole === "LEADER" && this.currentTerm === term &&
+      (!configuration || configurationKey(configuration) === configurationKey(this.configuration));
+  }
+
+  private quorumDescription(configuration = this.configuration): string {
+    const describe = (nodes: NodeAddress[]) => `${quorumSize(nodes.length)}/${nodes.length}`;
+    return configuration.phase === "final" ? describe(configuration.voters)
+      : `${describe(configuration.oldVoters)} old AND ${describe(configuration.newVoters)} new`;
   }
 
   private isVoter(id: string): boolean {
@@ -119,6 +171,7 @@ export class RaftNode {
   }
 
   async start(): Promise<void> {
+    this.stopped = false;
     this.running = true;
     logAction(this.address, this.currentRole,
       `started at term ${this.currentTerm} with ${this.state.log.length} log entries (commitIndex ${this.state.commitIndex})`);
@@ -128,9 +181,13 @@ export class RaftNode {
   }
 
   stop(): void {
+    this.stopped = true;
     this.running = false;
     this.stopHeartbeat();
     this.clearElectionTimer();
+    for (const group of [...this.waiters.values()]) {
+      for (const settle of [...group]) settle({ ok: false, error: "NOT_LEADER", leader: null });
+    }
   }
 
   stopHeartbeat(): void {
@@ -145,7 +202,7 @@ export class RaftNode {
 
   private resetElectionTimer(): void {
     this.clearElectionTimer();
-    if (!this.running || this.currentRole === "LEADER" || !this.isVoter(this.address.id)) return;
+    if (!this.running || this.currentRole === "LEADER" || !this.canVote) return;
     const timeout = randomElectionTimeout(this.electionTimeoutMinMs, this.electionTimeoutMaxMs, this.random);
     this.electionTimer = setTimeout(() => {
       logAction(this.address, this.currentRole, `election timeout after ${timeout} ms without a Leader`);
@@ -157,12 +214,13 @@ export class RaftNode {
   }
 
   private persist(nextState: RaftPersistentState): void {
+    if (nextState.log.some((entry) => entry.type === "config")) nextState = { ...nextState, initialNodes: this.initialNodes };
     saveState(this.statePath, nextState);
     this.state = nextState;
   }
 
   async startElection(): Promise<boolean> {
-    if (this.currentRole === "LEADER" || !this.isVoter(this.address.id)) return false;
+    if (this.stopped || this.currentRole === "LEADER" || !this.canVote) return false;
     const term = this.currentTerm + 1;
     this.persist({ ...this.state, currentTerm: term, votedFor: this.address.id });
     this.currentRole = "CANDIDATE";
@@ -170,20 +228,23 @@ export class RaftNode {
     this.leaderAddress = null;
     this.resetElectionTimer();
 
-    const voters = this.voterIds;
-    const quorum = quorumSize(voters.length);
+    const configuration = this.configuration;
+    const voters = configurationNodes(configuration).map((node) => node.id);
+    const quorum = this.quorumDescription(configuration);
     const granted = new Set([this.address.id]);
-    logAction(this.address, this.currentRole, `starting election for term ${term} (voted for self, need ${quorum}/${voters.length})`);
-    if (hasQuorum(granted, voters)) {
+    logAction(this.address, this.currentRole, `starting election for term ${term} (voted for self, need ${quorum})`);
+    if (configurationHasQuorum(granted, configuration)) {
       this.becomeLeader(granted.size);
       return true;
     }
 
     const request: RequestVoteRequest = { term, candidateId: this.address.id, ...lastLogPosition(this.state.log) };
-    const stillCandidate = () => this.currentRole === "CANDIDATE" && this.currentTerm === term;
+    const stillCandidate = () => this.currentRole === "CANDIDATE" && this.currentTerm === term &&
+      configurationKey(this.configuration) === configurationKey(configuration);
     await Promise.all(this.peers.filter((peer) => this.isVoter(peer.id)).map(async (peer) => {
       logAction(this.address, this.currentRole, `requesting vote from ${peer.id} for term ${term}`);
       const result = await rpc(peer, "POST", "/raft/request-vote", request, isRequestVoteResponse, this.rpcTimeoutMs);
+      if (this.stopped) return;
       // A higher term is authoritative even after this election has already ended.
       if (result.ok && result.value.term > this.currentTerm) {
         this.observeHigherTerm(result.value.term, `vote response from ${peer.id}`);
@@ -204,13 +265,13 @@ export class RaftNode {
         return;
       }
       granted.add(peer.id);
-      logAction(this.address, this.currentRole, `vote granted by ${peer.id} for term ${term} (${granted.size}/${quorum})`);
-      if (hasQuorum(granted, voters)) this.becomeLeader(granted.size);
+      logAction(this.address, this.currentRole, `vote granted by ${peer.id} for term ${term} (${granted.size} ACK; need ${quorum})`);
+      if (configurationHasQuorum(granted, configuration)) this.becomeLeader(granted.size);
     }));
 
     if (stillCandidate()) {
       logAction(this.address, this.currentRole,
-        `election for term ${term} has no quorum yet (${granted.size}/${quorum}); retrying after timeout`);
+        `election for term ${term} has no quorum yet (${granted.size} ACK; need ${quorum}); retrying after timeout`);
     }
     return this.role === "LEADER" && this.currentTerm === term;
   }
@@ -234,11 +295,12 @@ export class RaftNode {
     this.replicateToPeers();
     this.heartbeatTimer = setInterval(() => this.replicateToPeers(), this.heartbeatIntervalMs);
     this.heartbeatTimer.unref();
+    this.queueConfigurationRecovery();
   }
 
   private becomeFollower(leaderId: string | null): void {
     if (this.currentRole === "LEADER") this.stopHeartbeat();
-    this.currentRole = "FOLLOWER";
+    this.currentRole = this.canVote ? "FOLLOWER" : "LEARNER";
     this.leaderId = leaderId;
     this.leaderAddress = this.nodes.find((node) => node.id === leaderId) ?? null;
     this.resetElectionTimer();
@@ -252,13 +314,15 @@ export class RaftNode {
     const wasRole = this.currentRole;
     this.persist({ ...this.state, currentTerm: term, votedFor: null });
     this.becomeFollower(null);
-    logAction(this.address, this.currentRole, `observed term ${term} from ${source}${roleChange(wasRole)}`);
+    logAction(this.address, this.currentRole, `observed term ${term} from ${source}${roleChange(wasRole, this.currentRole)}`);
   }
 
   handleRequestVote(request: RequestVoteRequest): RequestVoteResponse {
+    // Retired/unknown servers cannot disrupt the current cluster by increasing its term.
+    if (!this.isVoter(request.candidateId)) return { term: this.currentTerm, voteGranted: false };
     const previousTerm = this.currentTerm;
     const decision = decideVote(this.state, request,
-      this.isVoter(this.address.id) && this.isVoter(request.candidateId));
+      this.canVote && this.isVoter(request.candidateId));
     // Persist term/vote before replying so a restart can never vote twice in one term.
     if (decision.nextState !== this.state) this.persist(decision.nextState);
     if (this.currentTerm > previousTerm) {
@@ -278,7 +342,7 @@ export class RaftNode {
     const wasRole = this.currentRole;
     this.becomeFollower(null);
     logAction(this.address, this.currentRole,
-      `term ${previousTerm} -> ${this.currentTerm} from ${candidateId}'s vote request${roleChange(wasRole)}`);
+      `term ${previousTerm} -> ${this.currentTerm} from ${candidateId}'s vote request${roleChange(wasRole, this.currentRole)}`);
   }
 
   handleAppendEntries(request: AppendEntriesRequest): AppendEntriesResponse {
@@ -294,13 +358,18 @@ export class RaftNode {
     }
 
     // A current-term AppendEntries can only come from that term's elected Leader.
-    if (this.currentRole !== "FOLLOWER" || this.leaderId !== request.leaderId) {
+    if (this.currentRole === "LEADER" || this.currentRole === "CANDIDATE" || this.leaderId !== request.leaderId) {
       const wasRole = this.currentRole;
       this.becomeFollower(request.leaderId);
       logAction(this.address, this.currentRole,
-        `recognized ${request.leaderId} as Leader for term ${this.currentTerm}${roleChange(wasRole)}`);
+        `recognized ${request.leaderId} as Leader for term ${this.currentTerm}${roleChange(wasRole, this.currentRole)}`);
     } else {
       this.resetElectionTimer();
+    }
+
+    if (this.state.learner && this.state.admissionIndex === undefined) {
+      logAction(this.address, this.currentRole, "rejected AppendEntries before learner admission");
+      return fail(0);
     }
 
     if (!Number.isSafeInteger(request.prevLogIndex) || request.prevLogIndex < 0 ||
@@ -318,6 +387,7 @@ export class RaftNode {
     const log = mergeEntries(this.state.log, request.entries);
     const lastNewIndex = request.prevLogIndex + request.entries.length;
     const commitIndex = Math.max(this.state.commitIndex, Math.min(request.leaderCommit, lastNewIndex));
+    if (!validConfigurationHistory(this.initialNodes, log, commitIndex)) return fail();
     if (log !== this.state.log || commitIndex !== this.state.commitIndex) {
       this.persist({ ...this.state, log: [...log], commitIndex });
     }
@@ -334,6 +404,163 @@ export class RaftNode {
       ? `rejected ${operation}; redirecting client to Leader ${this.leaderAddress.id}`
       : `rejected ${operation}; Leader is currently unknown`);
     return { ok: false, error: "NOT_LEADER", leader: this.leaderAddress };
+  }
+
+  handleAdmitLearner(request: AdmitLearnerRequest): AdmitLearnerResponse {
+    const reject = (error: string): AdmitLearnerResponse => ({ term: this.currentTerm, accepted: false, error });
+    if (!sameAddress(request.address, this.address)) return reject("IDENTITY_MISMATCH");
+    if (request.term < this.currentTerm) return reject("STALE_TERM");
+    if (this.state.log.length > 0 && nodeListKey(request.initialNodes) !== nodeListKey(this.initialNodes)) {
+      return reject("CLUSTER_MISMATCH");
+    }
+    this.initialNodes = structuredClone(request.initialNodes);
+    this.persist({ ...this.state, currentTerm: request.term,
+      votedFor: request.term > this.currentTerm ? null : this.state.votedFor,
+      initialNodes: this.initialNodes, learner: true, admissionIndex: request.admissionIndex });
+    this.becomeFollower(request.leader.id);
+    this.leaderAddress = request.leader;
+    logAction(this.address, this.currentRole, `admitted as learner; promotion requires a committed configuration at or after #${request.admissionIndex}`);
+    return { term: this.currentTerm, accepted: true };
+  }
+
+  join(request: ClusterChangeRequest): Promise<ClusterChangeResponse> { return this.changeMembership("add", request); }
+  add(request: ClusterChangeRequest): Promise<ClusterChangeResponse> { return this.changeMembership("add", request); }
+  remove(request: ClusterChangeRequest): Promise<ClusterChangeResponse> { return this.changeMembership("remove", request); }
+
+  private changeMembership(operation: "add" | "remove", input: ClusterChangeRequest): Promise<ClusterChangeResponse> {
+    if (this.currentRole !== "LEADER" || this.stopped) return Promise.resolve(this.redirect(`membership ${operation}`));
+    if (!isNodeAddress(input.address)) return Promise.resolve({ ok: false, error: "BAD_REQUEST" });
+    const request = structuredClone(input);
+    const term = this.currentTerm;
+    const key = JSON.stringify([term, operation, request.address.id, addressKey(request.address)]);
+    const pending = this.membershipRequests.get(key);
+    if (pending) return pending;
+    logAction(this.address, this.currentRole, `queued ${operation} member ${request.address.id}`);
+    const task = this.membershipTail.then(async (): Promise<ClusterChangeResponse> => {
+      if (!this.sameLeadership(term)) return this.redirect(`membership ${operation}`);
+      const recovered = await this.completeConfiguration(term);
+      if (!recovered.ok) return recovered;
+      if (!this.sameLeadership(term)) return this.redirect(`membership ${operation}`);
+      const barrier = await this.requestLog();
+      if (!barrier.ok) return barrier;
+      const configuration = this.configuration;
+      if (configuration.phase !== "final") return { ok: false, error: "NO_QUORUM" };
+      const existing = configuration.voters.find((node) => node.id === request.address.id);
+      if (existing && !sameAddress(existing, request.address)) return { ok: false, error: "ADDRESS_CONFLICT" };
+      if (operation === "remove") {
+        if (!existing) return { ok: true, result: { phase: "final" } };
+        if (configuration.voters.length === 1) return { ok: false, error: "LAST_VOTER" };
+        return this.transition(configuration.voters.filter((node) => node.id !== request.address.id), term);
+      }
+      if (existing) {
+        if (request.learner && request.admissionIndex === undefined) return { ok: false, error: "STATE_REQUIRED" };
+        if (existing.id !== this.address.id && !await this.catchUp(existing, term)) {
+          return this.sameLeadership(term) ? { ok: false, error: "CATCHUP_TIMEOUT" } : this.redirect("join");
+        }
+        return { ok: true, result: { phase: "final" } };
+      }
+      if ([...configuration.voters, ...this.learners.values()].some((node) =>
+        node.id !== request.address.id && addressKey(node) === addressKey(request.address))) {
+        return { ok: false, error: "ADDRESS_CONFLICT" };
+      }
+      const admission: AdmitLearnerRequest = {
+        term, leader: this.address, address: request.address,
+        initialNodes: this.initialNodes, admissionIndex: this.state.log.length + 1,
+      };
+      const admitted = await rpc(request.address, "POST", "/raft/admit-learner", admission, isAdmitLearnerResponse, this.rpcTimeoutMs);
+      if (this.stopped) return this.redirect("add member");
+      if (admitted.ok && admitted.value.term > this.currentTerm) this.observeHigherTerm(admitted.value.term, "learner admission");
+      if (!this.sameLeadership(term)) return this.redirect("add member");
+      if (!admitted.ok) return { ok: false, error: "LEARNER_UNAVAILABLE" };
+      if (!admitted.value.accepted) return { ok: false, error: admitted.value.error ?? "ADMISSION_REJECTED" };
+      this.learners.set(request.address.id, request.address);
+      this.retiring.delete(request.address.id);
+      this.nextIndex.set(request.address.id, 1);
+      this.matchIndex.set(request.address.id, 0);
+      logAction(this.address, this.currentRole, `catching up learner ${request.address.id}; voters remain ${this.voterIds.join(", ")}`);
+      // Recheck after every await: writes may advance commitIndex while the learner catches up.
+      do {
+        if (!await this.catchUp(request.address, term)) {
+          return this.sameLeadership(term) ? { ok: false, error: "CATCHUP_TIMEOUT" } : this.redirect("add member");
+        }
+      } while (this.sameLeadership(term) && (this.matchIndex.get(request.address.id) ?? 0) < this.state.commitIndex);
+      if (!this.sameLeadership(term)) return this.redirect("add member");
+      return this.transition([...configuration.voters, request.address], term);
+    });
+    this.membershipRequests.set(key, task);
+    this.membershipTail = task.then(() => undefined, () => undefined);
+    void task.then(() => this.membershipRequests.delete(key), () => this.membershipRequests.delete(key));
+    return task;
+  }
+
+  private async catchUp(peer: NodeAddress, term: number): Promise<boolean> {
+    const deadline = Date.now() + this.membershipTimeoutMs;
+    while (this.sameLeadership(term) && Date.now() < deadline) {
+      if ((this.matchIndex.get(peer.id) ?? 0) >= this.state.commitIndex) return true;
+      void this.replicate(peer);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(25, this.rpcTimeoutMs)));
+    }
+    return false;
+  }
+
+  private async commitConfiguration(config: ClusterConfiguration, term: number, existingIndex?: number): Promise<ClusterChangeResponse> {
+    if (!this.sameLeadership(term)) return this.redirect("configuration");
+    const index = existingIndex ?? this.appendToLog({ type: "config", config: structuredClone(config) });
+    const entryTerm = this.state.log[index - 1].term;
+    logAction(this.address, this.currentRole, `replicating ${config.phase} configuration #${index}; need ${this.quorumDescription()}`);
+    const applied = this.waitForApply(index);
+    this.advanceCommitIndex();
+    this.replicateToPeers();
+    await applied;
+    const entry = this.state.log[index - 1];
+    if (this.lastApplied >= index && entry?.term === entryTerm && entry.config && configurationKey(entry.config) === configurationKey(config)) {
+      return { ok: true, result: { phase: config.phase } };
+    }
+    return this.sameLeadership(term) ? { ok: false, error: "NO_QUORUM" } : this.redirect("configuration");
+  }
+
+  private async transition(newVoters: NodeAddress[], term: number): Promise<ClusterChangeResponse> {
+    const old = this.configuration;
+    if (!this.sameLeadership(term)) return this.redirect("membership transition");
+    if (old.phase !== "final") return { ok: false, error: "NO_QUORUM" };
+    const joint: ClusterConfiguration = { phase: "joint", oldVoters: old.voters, newVoters };
+    const result = await this.commitConfiguration(joint, term);
+    if (!result.ok) return result;
+    return this.completeConfiguration(term);
+  }
+
+  private async completeConfiguration(term: number): Promise<ClusterChangeResponse> {
+    if (!this.sameLeadership(term)) return this.redirect("configuration recovery");
+    const noop = this.state.log.find((entry) => entry.term === term);
+    if (!noop) return { ok: false, error: "NO_QUORUM" };
+    const ready = this.waitForApply(noop.index);
+    this.replicateToPeers();
+    await ready;
+    if (!this.sameLeadership(term)) return this.redirect("configuration recovery");
+    if (this.lastApplied < noop.index) return { ok: false, error: "NO_QUORUM" };
+    const current = this.configuration;
+    if (current.phase === "final") return { ok: true, result: { phase: "final" } };
+    const joint = [...this.state.log].reverse().find((entry) => entry.type === "config" && entry.config?.phase === "joint")!;
+    const committed = await this.commitConfiguration(current, term, joint.index);
+    if (!committed.ok) return committed;
+    if (!this.sameLeadership(term)) return this.redirect("configuration recovery");
+    const existing = this.state.log.find((entry) => entry.index > joint.index && entry.type === "config" && entry.config?.phase === "final");
+    return this.commitConfiguration({ phase: "final", voters: current.newVoters }, term, existing?.index);
+  }
+
+  private queueConfigurationRecovery(): void {
+    if (this.recoveryQueued || this.stopped || this.currentRole !== "LEADER" || this.configuration.phase !== "joint") return;
+    this.recoveryQueued = true;
+    const term = this.currentTerm;
+    const task = this.membershipTail.then(() => this.completeConfiguration(term));
+    this.membershipTail = task.then(() => undefined, () => undefined);
+    void task.then((result) => {
+      this.recoveryQueued = false;
+      if (!result.ok) logAction(this.address, this.currentRole, `configuration recovery deferred (${result.error})`);
+    }, (error) => {
+      this.recoveryQueued = false;
+      logAction(this.address, this.currentRole, `configuration recovery failed (${String(error)})`);
+    });
   }
 
   async execute(request: ExecuteRequest): Promise<ClientResponse<unknown>> {
@@ -357,7 +584,10 @@ export class RaftNode {
   async requestLog(): Promise<RequestLogResponse> {
     if (this.currentRole !== "LEADER") return this.redirect("request_log");
     const term = this.currentTerm;
-    const stillLeader = () => this.currentRole === "LEADER" && this.currentTerm === term;
+    const configuration = this.configuration;
+    const stillLeader = () => this.sameLeadership(term, configuration);
+    const changed = (): RequestLogResponse => this.sameLeadership(term)
+      ? { ok: false, error: "NO_QUORUM" } : this.redirect("request_log");
 
     // Raft §8: learn the committed prefix by committing an entry from this term first.
     const currentTermEntry = this.state.log.find((entry) => entry.term === term);
@@ -366,17 +596,17 @@ export class RaftNode {
       const applied = this.waitForApply(currentTermEntry.index);
       this.replicateToPeers();
       await applied;
-      if (!stillLeader()) return this.redirect("request_log");
+      if (!stillLeader()) return changed();
       if (this.lastApplied < currentTermEntry.index) return { ok: false, error: "NO_QUORUM" };
     }
 
     // Every read needs its own current-term quorum; previous matchIndex values are insufficient.
-    const confirmed = await this.confirmReadQuorum(term);
-    if (!stillLeader()) return this.redirect("request_log");
+    const confirmed = await this.confirmReadQuorum(term, configuration);
+    if (!stillLeader()) return changed();
     if (!confirmed) return { ok: false, error: "NO_QUORUM" };
     const safeReadIndex = this.state.commitIndex;
     if (this.lastApplied < safeReadIndex) await this.waitForApply(safeReadIndex);
-    if (!stillLeader()) return this.redirect("request_log");
+    if (!stillLeader()) return changed();
     if (this.lastApplied < safeReadIndex) return { ok: false, error: "NO_QUORUM" };
 
     logAction(this.address, this.currentRole,
@@ -384,8 +614,8 @@ export class RaftNode {
     return { ok: true, result: { log: structuredClone(this.state.log), commitIndex: this.state.commitIndex } };
   }
 
-  private async confirmReadQuorum(term: number): Promise<boolean> {
-    const voters = this.voterIds;
+  private async confirmReadQuorum(term: number, configuration = this.configuration): Promise<boolean> {
+    const voters = configurationNodes(configuration).map((node) => node.id);
     const index = this.state.commitIndex;
     const request: AppendEntriesRequest = {
       term, leaderId: this.address.id, prevLogIndex: index,
@@ -394,6 +624,7 @@ export class RaftNode {
     logAction(this.address, this.currentRole, `confirming read quorum at #${index} for term ${term}`);
     const acknowledgments = await Promise.all(this.peers.filter((peer) => voters.includes(peer.id)).map(async (peer) => {
       const result = await rpc(peer, "POST", "/raft/append-entries", request, isAppendEntriesResponse, this.rpcTimeoutMs);
+      if (this.stopped) return [];
       if (!result.ok) {
         logAction(this.address, this.currentRole, `read heartbeat to ${peer.id} failed (${result.error.kind})`);
         return [];
@@ -401,7 +632,7 @@ export class RaftNode {
       if (result.value.term > this.currentTerm) {
         this.observeHigherTerm(result.value.term, `read heartbeat response from ${peer.id}`);
       }
-      if (this.currentRole !== "LEADER" || this.currentTerm !== term ||
+      if (!this.sameLeadership(term, configuration) ||
           result.value.term !== term || !result.value.success) {
         logAction(this.address, this.currentRole, `read heartbeat from ${peer.id} did not confirm term ${term}`);
         return [];
@@ -410,25 +641,27 @@ export class RaftNode {
       return [peer.id];
     }));
     const acknowledged = new Set([this.address.id, ...acknowledgments.flat()]);
-    const confirmed = this.currentRole === "LEADER" && this.currentTerm === term && hasQuorum(acknowledged, voters);
+    const confirmed = this.sameLeadership(term, configuration) && configurationHasQuorum(acknowledged, configuration);
     logAction(this.address, this.currentRole,
-      `read quorum ${confirmed ? "confirmed" : "unavailable"} (${acknowledged.size}/${quorumSize(voters.length)})`);
+      `read quorum ${confirmed ? "confirmed" : "unavailable"} (${acknowledged.size} ACK; need ${this.quorumDescription(configuration)})`);
     return confirmed;
   }
 
   async ping(): Promise<ClientResponse<"PONG">> {
     if (this.currentRole !== "LEADER") return this.redirect("ping");
+    const term = this.currentTerm;
+    const configuration = this.configuration;
     const outcomes = await Promise.all(this.peers.map(async (peer) =>
       [peer.id, await this.sendAppendEntries(peer)] as const));
-    if (this.currentRole !== "LEADER") return this.redirect("ping");
+    if (!this.sameLeadership(term)) return this.redirect("ping");
     const acknowledged = new Set([this.address.id,
-      ...outcomes.filter(([, outcome]) => outcome !== "failed").map(([id]) => id)]);
-    const quorum = quorumSize(this.voterIds.length);
-    if (!hasQuorum(acknowledged, this.voterIds)) {
-      logAction(this.address, this.currentRole, `ping unavailable (${acknowledged.size}/${quorum} quorum)`);
+      ...outcomes.filter(([, outcome]) => outcome === "success").map(([id]) => id)]);
+    const quorum = this.quorumDescription(configuration);
+    if (!this.sameLeadership(term, configuration) || !configurationHasQuorum(acknowledged, configuration)) {
+      logAction(this.address, this.currentRole, `ping unavailable (${acknowledged.size} ACK; need ${quorum})`);
       return { ok: false, error: "NO_QUORUM" };
     }
-    logAction(this.address, this.currentRole, `ping quorum reached (${acknowledged.size}/${quorum})`);
+    logAction(this.address, this.currentRole, `ping quorum reached (${acknowledged.size} ACK; need ${quorum})`);
     return { ok: true, result: "PONG" };
   }
 
@@ -460,8 +693,10 @@ export class RaftNode {
 
   private advanceCommitIndex(): void {
     if (this.currentRole !== "LEADER") return;
+    const configuration = this.configuration;
     const commitIndex = nextCommitIndex(this.state.log, this.state.commitIndex, this.currentTerm, this.voterIds,
-      (id) => id === this.address.id ? this.state.log.length : this.matchIndex.get(id) ?? 0);
+      (id) => id === this.address.id ? this.state.log.length : this.matchIndex.get(id) ?? 0,
+      (ids) => configurationHasQuorum(ids, configuration));
     if (commitIndex === this.state.commitIndex) return;
     const from = this.state.commitIndex + 1;
     this.persist({ ...this.state, commitIndex });
@@ -472,17 +707,49 @@ export class RaftNode {
   private applyCommitted(): void {
     while (this.lastApplied < this.state.commitIndex) {
       const entry = this.state.log[this.lastApplied++];
-      const response = this.stateMachine.apply(entry) ?? { ok: true, result: null };
+      let response: ClientResponse<unknown> = this.stateMachine.apply(entry) ?? { ok: true, result: null };
+      if (entry.type === "config" && entry.config) {
+        const next = entry.config;
+        const nextNodes = configurationNodes(next);
+        if (next.phase === "final") {
+          for (const old of configurationNodes(this.appliedConfiguration)) {
+            if (!nextNodes.some((node) => node.id === old.id) && old.id !== this.address.id) {
+              this.retiring.set(old.id, { address: old, index: entry.index });
+            }
+          }
+          for (const node of nextNodes) { this.retiring.delete(node.id); this.learners.delete(node.id); }
+        }
+        this.appliedConfiguration = next;
+        if (this.state.learner && this.state.admissionIndex !== undefined && entry.index >= this.state.admissionIndex &&
+            nextNodes.some((node) => sameAddress(node, this.address))) {
+          this.persist({ ...this.state, learner: false });
+          logAction(this.address, this.currentRole, `promoted to voter by committed configuration #${entry.index}`);
+        }
+        logAction(this.address, this.currentRole, `applied ${next.phase} configuration #${entry.index}: ${nextNodes.map((node) => node.id).join(", ")}`);
+        response = { ok: true, result: { phase: next.phase } };
+      }
       if (entry.type === "command") {
         logAction(this.address, this.currentRole, `applied #${entry.index} ${describe(entry)} -> ${
           response.ok ? JSON.stringify(response.result) : response.error}`);
       }
       for (const settle of [...(this.waiters.get(entry.index) ?? [])]) settle(response);
     }
+    if (!this.canVote) {
+      if (this.currentRole === "LEADER") {
+        // Dispatch the final commit notice before retiring the removed Leader.
+        for (const peer of this.peers) void this.sendAppendEntries(peer).catch((error) =>
+          logAction(this.address, this.currentRole, `final commit notice to ${peer.id} failed (${String(error)})`));
+        this.becomeFollower(null);
+      } else { this.currentRole = "LEARNER"; this.clearElectionTimer(); }
+    } else if (this.currentRole === "LEARNER") {
+      this.currentRole = "FOLLOWER";
+      this.resetElectionTimer();
+    }
+    this.queueConfigurationRecovery();
   }
 
   private replicateToPeers(): void {
-    if (this.currentRole !== "LEADER") return;
+    if (this.stopped || this.currentRole !== "LEADER") return;
     for (const peer of this.peers) void this.replicate(peer);
   }
 
@@ -492,7 +759,8 @@ export class RaftNode {
     this.replicating.add(peer.id);
     const term = this.currentTerm;
     try {
-      while (this.currentRole === "LEADER" && this.currentTerm === term) {
+      const deadline = Date.now() + this.membershipTimeoutMs;
+      while (this.sameLeadership(term) && Date.now() < deadline && this.nodes.some((node) => node.id === peer.id)) {
         const before = this.nextIndex.get(peer.id);
         const outcome = await this.sendAppendEntries(peer);
         if (outcome === "failed" || (outcome === "mismatch" && this.nextIndex.get(peer.id) === before)) break;
@@ -522,13 +790,14 @@ export class RaftNode {
       ? "heartbeat"
       : `AppendEntries ${range(nextIndex, prevLogIndex + entries.length)}`;
     const result = await rpc(peer, "POST", "/raft/append-entries", request, isAppendEntriesResponse, this.rpcTimeoutMs);
-    if (this.currentRole !== "LEADER" || this.currentTerm !== term) return "failed";
-    if (!result.ok) {
-      logAction(this.address, this.currentRole, `${kind} to ${peer.id} failed (${result.error.kind})`);
+    if (this.stopped) return "failed";
+    if (result.ok && result.value.term > this.currentTerm) {
+      this.observeHigherTerm(result.value.term, `${kind} response from ${peer.id}`);
       return "failed";
     }
-    if (result.value.term > term) {
-      this.observeHigherTerm(result.value.term, `${kind} response from ${peer.id}`);
+    if (!this.sameLeadership(term)) return "failed";
+    if (!result.ok) {
+      logAction(this.address, this.currentRole, `${kind} to ${peer.id} failed (${result.error.kind})`);
       return "failed";
     }
     if (result.value.term !== term) return "failed";
@@ -541,6 +810,8 @@ export class RaftNode {
     const matchIndex = prevLogIndex + entries.length;
     this.matchIndex.set(peer.id, Math.max(this.matchIndex.get(peer.id) ?? 0, matchIndex));
     this.nextIndex.set(peer.id, (this.matchIndex.get(peer.id) ?? 0) + 1);
+    const retiring = this.retiring.get(peer.id);
+    if (retiring && request.leaderCommit >= retiring.index && matchIndex >= retiring.index) this.retiring.delete(peer.id);
     logAction(this.address, this.currentRole, entries.length === 0
       ? `heartbeat ACK from ${peer.id}`
       : `${peer.id} ACK ${kind} (matchIndex ${matchIndex})`);

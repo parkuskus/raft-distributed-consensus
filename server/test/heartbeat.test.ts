@@ -315,7 +315,8 @@ test("stopHeartbeat prevents further periodic heartbeat delivery", async () => {
 test("Leader ping succeeds with a fresh quorum of three out of four voters", async () => {
   const addresses = await reserveAddresses(4);
   const { directory, cleanup } = withTempDirectory();
-  const nodes = addresses.map((address) => makeNode(address, addresses, directory));
+  // This checks quorum membership, not latency under concurrent filesystem-heavy test files.
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 250));
   const servers: Server[] = [];
   try {
     servers.push(await listenNode(nodes[1]), await listenNode(nodes[2]));
