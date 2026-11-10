@@ -5,7 +5,7 @@ import { readTimingConfig } from "./timing-config.js";
 import { readStartupConfig, joinCluster } from "./startup.js";
 import { logAction } from "./raft/logger.js";
 
-const { address, nodes, contact, statePath, learner } = readStartupConfig(process.env, process.argv.slice(2));
+const { address, nodes, contact, statePath, learner, joinOnStart } = readStartupConfig(process.env, process.argv.slice(2));
 const timing = readTimingConfig(process.env);
 
 const raft = new RaftNode({
@@ -29,7 +29,7 @@ server.listen(address.port, address.host);
 await once(server, "listening");
 await raft.start();
 const joining = new AbortController();
-if (contact) void joinCluster(raft, contact, joining.signal).catch((error) => logAction(address, raft.role, String(error)));
+if (contact && joinOnStart) void joinCluster(raft, contact, joining.signal).catch((error) => logAction(address, raft.role, String(error)));
 
 const shutdown = () => {
   joining.abort();

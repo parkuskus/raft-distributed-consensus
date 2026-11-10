@@ -1,6 +1,6 @@
 # IF3130 — Tugas Besar Raft
 
-Server Raft menggunakan TypeScript/Node.js 20+, HTTP + JSON, dan npm workspaces. Saat ini tersedia empat node awal, heartbeat, leader election, quorum `ping`, penolakan + redirect request client, penyimpanan state lokal, client web React, serta konfigurasi demo Docker Compose.
+Server Raft menggunakan TypeScript/Node.js 20+, HTTP + JSON, dan npm workspaces. Tersedia empat voter awal, heartbeat, election, replikasi log, read barrier, membership change melalui joint consensus, state persisten, dan client React dengan redirect serta panel add/remove. [Panduan demo lengkap](docs/demo.md) mencakup seluruh urutan spesifikasi asisten.
 
 ## Prasyarat
 
@@ -152,11 +152,30 @@ Kesesuaian penggunaan interface bridge sebagai pengganti `lo` pada instruksi dem
 
 ## Node cadangan
 
-Dua container cadangan tersedia opt-in untuk demo membership berikutnya. Saat ini keduanya idle dan **bukan voter** karena konfigurasi membership belum diimplementasikan:
+Dua server cadangan tersedia opt-in. Keduanya mulai sebagai learner, memakai alamat server sendiri dan contact node-1, lalu mengikuti redirect dan `/cluster/join` secara otomatis. Daftar voter awal tetap empat node:
 
 ```sh
-docker compose --profile membership-demo up --build -d
+docker compose --profile membership-demo up --build -d node-5
+# Jalankan node-6 terpisah saat dibutuhkan.
 ```
+
+Untuk memasang netem sebelum admission, set `RAFT_NODE_5_JOIN_ON_START=0` atau `RAFT_NODE_6_JOIN_ON_START=0` sebelum menjalankan service itu. Server tetap learner dan menunggu **Add member** dari client. Mode default `1` menjalankan join otomatis. Pada server langsung, variabel yang sama bernama `RAFT_JOIN_ON_START`.
+
+Panel **Cluster membership** memakai ID, host, dan port yang diiklankan server (Docker: `node-5`, host `node-5`, port `7005`). Browser URL opsional adalah `http://127.0.0.1:7005`; alamat itu dimasukkan ke address book setelah final committed. Add/remove dapat berjalan bersamaan dengan request data; server menserialisasi perubahan konfigurasi. Retry memakai operasi/alamat yang sama dan baru dianggap sukses pada fase final. Panel Nodes mengatur address book browser.
+
+Transisi konfigurasi: catch-up learner → joint(old,new) → final(new). Voter baru mengaktifkan voting saat menerima joint entry setelah admission dan catch-up; ACK sebelum menerima joint entry tidak memenuhi quorum baru. Election, commit, ping, dan read barrier memakai mayoritas old **dan** new sampai final committed. Node mati tetap voter, perubahan yang timeout dapat diselesaikan belakangan, dan Leader baru melanjutkan transisi dari log. Leader yang dihapus turun menjadi non-voter sesudah final committed; node yang dihapus tidak dapat campaign/vote.
+
+Endpoint `POST /cluster/join`, `/cluster/add`, `/cluster/remove` menerima `{"address":{"id":"node-5","host":"node-5","port":7005}}`. Follower menjawab `NOT_LEADER`; redirect dilakukan client. Respons sukses `{ "ok": true, "result": { "phase": "final" } }` baru diberikan setelah konfigurasi final committed. `NO_QUORUM` berarti hasil belum pasti; `CATCHUP_TIMEOUT`/`LEARNER_UNAVAILABLE` dapat di-retry setelah node siap. `ADDRESS_CONFLICT`/`IDENTITY_MISMATCH` menolak ID atau endpoint yang tidak cocok, dan `LAST_VOTER` mencegah cluster kosong.
+
+`/raft/admit-learner` adalah RPC internal untuk menyimpan bootstrap voters dan indeks admission sebelum replikasi. Learner belum admitted menolak ACK; entry konfigurasi historis tidak dapat mempromosikannya. Node dengan state hilang yang mencoba memakai ID voter aktif ditolak `STATE_REQUIRED`: remove ID lama melalui quorum lalu add ulang sebagai learner. Jangan menghapus volume dan menghidupkan ulang voter lama sebagai bootstrap baru.
+
+Untuk D-M3 dengan port host default dan node-6 yang sudah berjalan sebagai learner, helper ini memulai remove/add serta kedua perintah `set` secara bersamaan:
+
+```sh
+npm exec -- tsx scripts/demo-membership.ts http://127.0.0.1:7001 node-4 node-4 7004 node-6 node-6 7006
+```
+
+Ganti URL dengan Leader aktual dan pilih member yang akan dihapus. Helper mengikuti redirect dan mempertahankan ID/sequence/payload pada retry; `RAFT_DEMO_NODES` menerima address book JSON bila port host berbeda. Lihat [panduan D-M3](docs/demo.md).
 
 ## Development lokal
 
@@ -169,21 +188,26 @@ $env:RAFT_NODE_ID = "node-1"
 npm run server
 ```
 
+Alternatif CLI: `npm run server -- <ip> <port> [contactIp contactPort]`. Untuk node baru, berikan contact agar server mulai sebagai learner dan mendaftarkan diri; `RAFT_NODE_ID` menetapkan ID stabil. Mode environment menerima `RAFT_NODE_HOST`, `RAFT_NODE_PORT`, serta `RAFT_CONTACT_ADDRESS` berupa JSON `{"id":"node-1","host":"127.0.0.1","port":7001}`. Contact hanya tujuan awal: jika bukan Leader, proses join mengikuti redirect. Saat restart, gunakan address dan file state yang sama; konfigurasi membership dipulihkan dari state, bukan di-reset ke fixed list.
+
 ## Pemeriksaan
 
 ```sh
 npm test
 npm run typecheck
+npm run build --workspace @raft/client
 docker compose config
 docker compose --profile membership-demo config
 npm run test:tc
 ```
 
-`npm test` juga menjalankan self-test `tc` sebelum test workspace. Self-test memakai `tc` tiruan: memeriksa executable bit, argumen, parameter netem, dan propagasi error tanpa mengubah jaringan host. Pemeriksaan netem aktual tetap dilakukan di container sesuai langkah di atas.
+`npm test` juga menjalankan self-test `tc` sebelum test workspace. Self-test memakai `tc` tiruan: memeriksa executable bit, argumen, parameter netem, dan propagasi error tanpa mengubah jaringan host. Pemeriksaan netem aktual tetap dilakukan di container sesuai langkah di atas. Test server membatasi empat file paralel agar persistence `fsync` tidak membuat fixture RPC lokal timeout hanya karena beban test runner; timing produksi tetap memakai konfigurasi di atas.
 
 Verifikasi fondasi pada 10 November 2026: 105 test workspace dan self-test `tc` lulus, typecheck serta kedua konfigurasi Compose valid. Empat container diuji pada bridge terpisah; rute RPC seluruhnya melalui `eth0`. RTT ICMP rata-rata berubah dari 0,197 ms menjadi 210,223 ms dengan netem sesuai spek, lalu kembali ke 0,139 ms setelah netem dilepas. Heartbeat, `PONG` dengan quorum, redirect follower, penolakan `PONG` saat hanya dua dari empat voter tersedia, dan pemulihan setelah restart berhasil. Angka RTT bergantung lingkungan; ini hasil pengujian teknis, bukan konfirmasi QnA.
 
 Verifikasi replikasi pada 10 November 2026: 129 test workspace, self-test `tc`, typecheck, dan build produksi client lulus. Uji Docker empat node dengan netem sesuai spek (RTT rata-rata 216,496 ms) meluluskan D-L1–D-L4, termasuk dua client bersamaan dan redirect dari follower berbeda. Prefix log committed sama di keempat node; retry tidak menggandakan mutasi dan payload konflik ditolak. `request_log` menolak saat hanya dua voter tersedia, lalu kembali berhasil setelah node dipulihkan. Test HTTP juga mencakup timeout respons committed, failover, restart dengan state persisten, dan pemulihan hasil retry.
+
+Verifikasi membership pada 10 November 2026: 157 test workspace (137 server, 20 client) dan self-test `tc` lulus. Seluruh D-H1–D-H2, D-L1–D-L4, D-E1–D-E7, dan D-M1–D-M4 berhasil pada cluster Docker terisolasi dengan empat voter awal serta node-5/node-6 yang ditambahkan bertahap. Netem dipasang pada seluruh node yang berpartisipasi; RTT sampel rata-rata 148,602 ms. Restart Leader lama memakai volume/alamat yang sama dan join melalui contact Leader baru berhasil. Helper TypeScript menjalankan remove/add bersamaan dengan dua `set`, seluruh final configuration committed, dan prefix log committed sama di voter aktif. Remove Leader tambahan juga berhasil, diikuti election dan pembacaan nilai yang tetap konsisten. Test otomatis mencakup learner admission, joint quorum kedua sisi, recovery transisi, node mati yang tetap voter, dan penolakan join dengan state hilang.
 
 ## Status
 
@@ -201,7 +225,10 @@ Sudah jalan:
 - `request-log` memakai read barrier sesuai [Raft §8](https://raft.github.io/raft.pdf): tunggu entry current-term committed/applied, kirim heartbeat kosong baru ke voter, lalu tunggu indeks commit yang diamankan sudah applied. ACK term lama atau penolakan log tidak dihitung. Kehilangan quorum menghasilkan `NO_QUORUM`; perubahan role/term selama barrier menghasilkan `NOT_LEADER`. Respons `{ log, commitIndex }` adalah salinan log Leader; client menandai entry committed/uncommitted berdasarkan indeksnya. Beberapa pembacaan boleh menunggu noop yang sama tanpa saling menimpa waiter.
 - Node yang restart dengan state persisten membangun ulang KVStore dan session deduplikasi dari log committed, lalu mengejar entry yang tertinggal dari Leader. Test integrasi mencakup request uncommitted yang mendapat `NO_QUORUM` sebelum restart, serta respons committed yang hilang karena timeout sebelum failover dan restart. Retry identik mempertahankan hasil pertama tanpa menerapkan mutasi dua kali; payload konflik tetap ditolak sesudah pemulihan.
 
-Belum:
+Membership tersedia:
 
-- Membership change (`/cluster/join`, `/cluster/add`, `/cluster/remove`) dan panel membership di client.
+- Join/add/remove melalui Leader, learner admission dan catch-up, joint quorum, antrean perubahan, recovery setelah restart/failover, serta penghentian voting pada node yang dihapus.
+- Panel membership React dengan redirect, operasi paralel terhadap request data, retry payload yang sama, dan pesan sukses setelah final committed.
+
+Konfirmasi eksternal:
 - Konfirmasi interface `tc` di Docker melalui QnA masih pending. Pastikan Docker daemon aktif untuk menjalankan smoke test container.

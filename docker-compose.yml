@@ -22,6 +22,7 @@ services:
     environment:
       <<: *node-environment
       RAFT_NODE_ID: node-1
+      RAFT_CONTACT_ADDRESS: ${RAFT_NODE_1_CONTACT_ADDRESS:-}
       RAFT_STATE_PATH: /app/data/node-1/raft-state.json
     volumes:
       - node-1-state:/app/data/node-1
@@ -34,6 +35,7 @@ services:
     environment:
       <<: *node-environment
       RAFT_NODE_ID: node-2
+      RAFT_CONTACT_ADDRESS: ${RAFT_NODE_2_CONTACT_ADDRESS:-}
       RAFT_STATE_PATH: /app/data/node-2/raft-state.json
     volumes:
       - node-2-state:/app/data/node-2
@@ -46,6 +48,7 @@ services:
     environment:
       <<: *node-environment
       RAFT_NODE_ID: node-3
+      RAFT_CONTACT_ADDRESS: ${RAFT_NODE_3_CONTACT_ADDRESS:-}
       RAFT_STATE_PATH: /app/data/node-3/raft-state.json
     volumes:
       - node-3-state:/app/data/node-3
@@ -58,6 +61,7 @@ services:
     environment:
       <<: *node-environment
       RAFT_NODE_ID: node-4
+      RAFT_CONTACT_ADDRESS: ${RAFT_NODE_4_CONTACT_ADDRESS:-}
       RAFT_STATE_PATH: /app/data/node-4/raft-state.json
     volumes:
       - node-4-state:/app/data/node-4
@@ -68,10 +72,13 @@ services:
     <<: *node
     container_name: raft-node-5
     profiles: [membership-demo]
-    command: ["sleep", "infinity"]
     environment:
       <<: *node-environment
       RAFT_NODE_ID: node-5
+      RAFT_NODE_HOST: node-5
+      RAFT_NODE_PORT: "7005"
+      RAFT_CONTACT_ADDRESS: '{"id":"node-1","host":"node-1","port":7001}'
+      RAFT_JOIN_ON_START: ${RAFT_NODE_5_JOIN_ON_START:-1}
       RAFT_STATE_PATH: /app/data/node-5/raft-state.json
     volumes:
       - node-5-state:/app/data/node-5
@@ -82,10 +89,13 @@ services:
     <<: *node
     container_name: raft-node-6
     profiles: [membership-demo]
-    command: ["sleep", "infinity"]
     environment:
       <<: *node-environment
       RAFT_NODE_ID: node-6
+      RAFT_NODE_HOST: node-6
+      RAFT_NODE_PORT: "7006"
+      RAFT_CONTACT_ADDRESS: '{"id":"node-1","host":"node-1","port":7001}'
+      RAFT_JOIN_ON_START: ${RAFT_NODE_6_JOIN_ON_START:-1}
       RAFT_STATE_PATH: /app/data/node-6/raft-state.json
     volumes:
       - node-6-state:/app/data/node-6

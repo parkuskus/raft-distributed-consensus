@@ -32,8 +32,11 @@ export function readStartupConfig(environment: Environment, args: string[] = [])
   }
   if (contact !== undefined && !isNodeAddress(contact)) throw new Error("Invalid contact address");
   if (!nodes.some((node) => node.id === address.id) && !contact) throw new Error("A new node requires a contact address");
+  if (environment.RAFT_JOIN_ON_START !== undefined && !["0", "1"].includes(environment.RAFT_JOIN_ON_START)) {
+    throw new Error("RAFT_JOIN_ON_START must be 0 or 1");
+  }
   return {
-    address, nodes, contact, learner: Boolean(contact),
+    address, nodes, contact, learner: Boolean(contact), joinOnStart: environment.RAFT_JOIN_ON_START !== "0",
     statePath: environment.RAFT_STATE_PATH ?? join(projectRoot, "data", encodeURIComponent(address.id).replaceAll(".", "%2E"), "raft-state.json"),
   };
 }

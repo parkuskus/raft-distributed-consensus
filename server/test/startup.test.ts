@@ -44,6 +44,15 @@ test("CLI accepts server ip port contactIp contactPort and matches a known conta
   assert.equal(config.learner, true);
 });
 
+test("manual admission mode keeps the new node a learner until a user adds it", (context) => {
+  const { environment } = setup(context);
+  const config = readStartupConfig({ ...environment, RAFT_NODE_ID: address.id, RAFT_NODE_HOST: address.host,
+    RAFT_NODE_PORT: String(address.port), RAFT_CONTACT_ADDRESS: JSON.stringify(nodes[0]), RAFT_JOIN_ON_START: "0" });
+  assert.equal(config.learner, true);
+  assert.equal(config.joinOnStart, false);
+  assert.throws(() => readStartupConfig({ ...environment, RAFT_JOIN_ON_START: "false" }), /must be 0 or 1/);
+});
+
 test("startup rejects duplicate endpoints, missing contact, invalid ports, and malformed CLI", (context) => {
   const { environment, configPath } = setup(context);
   assert.throws(() => readStartupConfig({ ...environment, RAFT_NODE_ID: "new", RAFT_NODE_HOST: "127.0.0.1", RAFT_NODE_PORT: "7005" }), /contact address/);
