@@ -1,4 +1,6 @@
+import type { ExecuteResponse } from "@raft/shared";
 import type { CommandName } from "./command";
+import { isDefinitive, type RedirectResult } from "./raft-client";
 
 export type PendingRequest = { seq: number; command: CommandName; args: string[] };
 export type SessionSnapshot = { clientId: string; nextSeq: number; pending: PendingRequest | null };
@@ -43,16 +45,10 @@ export class ClientSession {
     return pending;
   }
 
-  complete(seq: number): void {
-    if (this.snapshot.pending?.seq !== seq) return;
+  complete(seq: number, outcome: RedirectResult<ExecuteResponse>): void {
+    if (this.snapshot.pending?.seq !== seq || !isDefinitive(outcome)) return;
     this.snapshot = { ...this.snapshot, nextSeq: seq + 1, pending: null };
     this.save();
-  }
-
-  // Gives up on an unknown outcome; the old seq is never reused for a different payload.
-  discard(): void {
-    if (!this.snapshot.pending) return;
-    this.complete(this.snapshot.pending.seq);
   }
 
   private save(): void {

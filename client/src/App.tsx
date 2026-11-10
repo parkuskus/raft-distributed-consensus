@@ -11,7 +11,6 @@ import { DEFAULT_NODES, isValidEndpoint, loadNodes, saveNodes } from "./lib/addr
 import {
   callWithRedirect,
   executeCall,
-  isDefinitive,
   requestLogCall,
   type Hop,
   type NodeEndpoint,
@@ -93,7 +92,7 @@ export function App() {
         clientId: sessionState.clientId,
         seq: request.seq,
       }));
-      if (isDefinitive(result)) session.complete(request.seq);
+      session.complete(request.seq, result);
       setSessionState(session.state);
       record(`#${request.seq} ${formatCommand(request.command, request.args)}`, result.hops, describe(request.command, result));
     } finally {
@@ -136,7 +135,7 @@ export function App() {
       return;
     }
     if (parsed.kind === "execute" && pending) {
-      setLineError(`resolve request #${pending.seq} first (Retry or Discard)`);
+      setLineError(`retry request #${pending.seq} before sending another command`);
       return;
     }
     setLineError(null);
@@ -256,14 +255,10 @@ export function App() {
               <div className="pending" role="status">
                 <p>
                   <strong>#{pending.seq} {formatCommand(pending.command, pending.args)}</strong> has no definitive result yet.
-                  Retrying re-sends the same clientId and seq, so it cannot run twice.
+                  Select a reachable node and retry this request before sending another command.
                 </p>
                 <div className="row">
-                  <button type="button" className="primary" onClick={() => void send(pending)}>Retry</button>
-                  <button type="button" className="ghost" onClick={() => {
-                    session.discard();
-                    setSessionState(session.state);
-                  }}>Discard</button>
+                  <button type="button" className="primary" disabled={!target} onClick={() => void send(pending)}>Retry</button>
                 </div>
               </div>
             )}
