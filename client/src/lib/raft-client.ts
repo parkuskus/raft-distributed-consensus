@@ -1,6 +1,8 @@
 import {
   isExecuteResponse,
   isRequestLogResponse,
+  isClusterChangeResponse,
+  type ClusterChangeResponse,
   type ClientResponse,
   type ExecuteRequest,
   type ExecuteResponse,
@@ -112,6 +114,10 @@ export const executeCall = (request: ExecuteRequest) =>
 
 export const requestLogCall = () =>
   httpCall<RequestLogResponse>("GET", "/client/request-log", undefined, isRequestLogResponse);
+
+export type MembershipOperation = "add" | "remove";
+export const membershipCall = (operation: MembershipOperation, address: NodeAddress) =>
+  httpCall<ClusterChangeResponse>("POST", `/cluster/${operation}`, { address }, isClusterChangeResponse, 30_000);
 
 // NO_QUORUM and transport failures leave the outcome unknown, so the same seq must be retried.
 export function isDefinitive(result: RedirectResult<ClientResponse<unknown>>): boolean {

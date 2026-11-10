@@ -17,6 +17,7 @@ import {
   type RedirectResult,
 } from "./lib/raft-client";
 import { ClientSession, type PendingRequest } from "./lib/session";
+import { MembershipPanel } from "./MembershipPanel";
 
 type HistoryItem = {
   id: number;
@@ -202,8 +203,8 @@ export function App() {
             <button type="button" onClick={() => {
               const index = nodes.length + 1;
               updateNodes([...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }]);
-            }}>Add node</button>
-            <button type="button" className="ghost" onClick={() => updateNodes(DEFAULT_NODES)}>Reset</button>
+            }}>Add address</button>
+            <button type="button" className="ghost" onClick={() => updateNodes(DEFAULT_NODES)}>Reset addresses</button>
           </div>
         </aside>
 
@@ -263,6 +264,14 @@ export function App() {
               </div>
             )}
           </section>
+
+          <MembershipPanel target={target} nodes={validNodes} onResult={record} onAddedAddress={(endpoint) => {
+            setNodes((current) => {
+              const next = [...current.filter((node) => node.id !== endpoint.id), endpoint];
+              saveNodes(safeStorage("local"), next);
+              return next;
+            });
+          }} />
 
           {logView && (
             <section className="panel">
