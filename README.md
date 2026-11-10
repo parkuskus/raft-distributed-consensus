@@ -194,7 +194,7 @@ Sudah jalan:
 - Log replication: `execute` di Leader menambah entry ke log, mereplikasi lewat AppendEntries dengan `nextIndex`/`matchIndex` per follower, lalu menjawab client setelah entry di-commit oleh mayoritas `floor(n/2) + 1` dan diterapkan ke KVStore. `get` dan `strln` juga lewat log; `strlen` diterima sebagai alias.
 - Follower memeriksa `prevLogIndex`/`prevLogTerm`, membuang suffix yang konflik, dan saat menolak mengirim petunjuk `matchIndex` supaya Leader melompati satu term sekaligus. Satu loop replikasi per follower: entry yang masuk selama RPC berjalan dikirim sebagai satu batch (D-L3).
 - Entry `noop` saat Leader baru terpilih, supaya entry dari term lama ikut ter-commit.
-- Deduplikasi `clientId` + `seq` di state machine: retry dengan seq yang sama mengembalikan hasil pertama tanpa eksekusi ulang.
+- Deduplikasi `clientId` + `seq` di state machine: retry dengan command dan args identik mengembalikan hasil pertama tanpa eksekusi ulang. Command/args berbeda untuk pasangan yang sama ditolak dengan `REQUEST_CONFLICT`; sequence yang lebih lama ditolak dengan `STALE_REQUEST`. Replay log committed memulihkan identitas payload serta hasil terakhir tiap client setelah restart.
 - Jika commit tidak tercapai dalam `RAFT_ELECTION_TIMEOUT_MIN_MS`, Leader menjawab `NO_QUORUM` (client retry dengan seq sama). Leader yang turun menjawab request yang menunggu dengan `NOT_LEADER`.
 - `request-log` di Leader mengembalikan `{ log, commitIndex }`.
 - Node yang restart membangun ulang KVStore dari log ter-commit yang di-persist; node dengan state kosong mengejar log dari Leader.

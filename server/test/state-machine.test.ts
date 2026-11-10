@@ -30,6 +30,43 @@ test("a duplicated (clientId, seq) is applied once and returns the original resu
   assert.deepEqual(machine.apply(command("get", ["k"], "dup", 1)), { ok: false, error: "STALE_REQUEST" });
 });
 
+test("reusing a clientId/seq with another command or arguments is a conflict", () => {
+  const machine = new StateMachine();
+  const original = command("append", ["k", "x"], "dup", 1);
+  assert.deepEqual(machine.apply(original), { ok: true, result: "OK" });
+
+  for (const [name, args] of [
+    ["append", ["k", "y"]],
+    ["append", ["other", "x"]],
+    ["set", ["k", "x"]],
+  ] as const) {
+    assert.deepEqual(machine.apply(command(name, [...args], "dup", 1)),
+      { ok: false, error: "REQUEST_CONFLICT" });
+    assert.equal(machine.store.get("k"), "x");
+    assert.equal(machine.store.get("other"), "");
+    // A conflict must not replace the original request or its result in the session.
+    assert.deepEqual(machine.apply({ ...original, index: original.index + 10 }), { ok: true, result: "OK" });
+  }
+});
+
+test("replaying committed entries restores the original payload and cached result", () => {
+  const entries = [
+    command("set", ["k", "original"], "seed", 1),
+    command("del", ["k"], "dup", 1),
+    command("get", ["k"], "dup", 1),
+  ];
+  const replayed = new StateMachine();
+  const results = entries.map((entry) => replayed.apply(entry));
+
+  assert.deepEqual(results, [
+    { ok: true, result: "OK" },
+    { ok: true, result: "original" },
+    { ok: false, error: "REQUEST_CONFLICT" },
+  ]);
+  assert.deepEqual(replayed.apply(command("del", ["k"], "dup", 1)), { ok: true, result: "original" });
+  assert.equal(replayed.store.get("k"), "");
+});
+
 test("noop and config entries do not touch the store", () => {
   const machine = new StateMachine();
   assert.equal(machine.apply({ index: 1, term: 1, type: "noop" }), undefined);
