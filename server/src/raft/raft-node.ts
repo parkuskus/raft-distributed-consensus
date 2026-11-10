@@ -162,6 +162,12 @@ export class RaftNode {
       : `${describe(configuration.oldVoters)} old AND ${describe(configuration.newVoters)} new`;
   }
 
+  private voterHasConfiguration(id: string, configuration: ClusterConfiguration, matchedIndex: number): boolean {
+    if (configuration.phase === "final" || configuration.oldVoters.some((node) => node.id === id)) return true;
+    const joint = [...this.state.log].reverse().find((entry) => entry.config && configurationKey(entry.config) === configurationKey(configuration));
+    return joint !== undefined && matchedIndex >= joint.index;
+  }
+
   private isVoter(id: string): boolean {
     return this.voterIds.includes(id);
   }
@@ -388,8 +394,13 @@ export class RaftNode {
     const lastNewIndex = request.prevLogIndex + request.entries.length;
     const commitIndex = Math.max(this.state.commitIndex, Math.min(request.leaderCommit, lastNewIndex));
     if (!validConfigurationHistory(this.initialNodes, log, commitIndex)) return fail();
-    if (log !== this.state.log || commitIndex !== this.state.commitIndex) {
-      this.persist({ ...this.state, log: [...log], commitIndex });
+    const admissionIndex = this.state.admissionIndex;
+    const admission = this.state.learner && admissionIndex !== undefined ? log.find((entry) =>
+      entry.type === "config" && entry.index >= admissionIndex && entry.config?.phase === "joint" &&
+      entry.config.newVoters.some((node) => sameAddress(node, this.address))) : undefined;
+    if (log !== this.state.log || commitIndex !== this.state.commitIndex || admission) {
+      this.persist({ ...this.state, log: [...log], commitIndex, ...(admission ? { learner: false } : {}) });
+      if (admission) logAction(this.address, this.currentRole, `joint configuration #${admission.index} received after catch-up; voting enabled`);
     }
     this.lastHeartbeatAt = Date.now();
     logAction(this.address, this.currentRole, request.entries.length === 0
@@ -633,7 +644,8 @@ export class RaftNode {
         this.observeHigherTerm(result.value.term, `read heartbeat response from ${peer.id}`);
       }
       if (!this.sameLeadership(term, configuration) ||
-          result.value.term !== term || !result.value.success) {
+          result.value.term !== term || !result.value.success ||
+          !this.voterHasConfiguration(peer.id, configuration, Math.max(index, this.matchIndex.get(peer.id) ?? 0))) {
         logAction(this.address, this.currentRole, `read heartbeat from ${peer.id} did not confirm term ${term}`);
         return [];
       }
@@ -655,7 +667,8 @@ export class RaftNode {
       [peer.id, await this.sendAppendEntries(peer)] as const));
     if (!this.sameLeadership(term)) return this.redirect("ping");
     const acknowledged = new Set([this.address.id,
-      ...outcomes.filter(([, outcome]) => outcome === "success").map(([id]) => id)]);
+      ...outcomes.filter(([id, outcome]) => outcome === "success" &&
+        this.voterHasConfiguration(id, configuration, this.matchIndex.get(id) ?? 0)).map(([id]) => id)]);
     const quorum = this.quorumDescription(configuration);
     if (!this.sameLeadership(term, configuration) || !configurationHasQuorum(acknowledged, configuration)) {
       logAction(this.address, this.currentRole, `ping unavailable (${acknowledged.size} ACK; need ${quorum})`);

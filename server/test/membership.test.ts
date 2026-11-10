@@ -150,6 +150,29 @@ test("old-side majority cannot commit, ping, or read during joint consensus; rec
   });
 });
 
+test("a caught-up learner enables voting when it receives the joint entry, before its ACK is counted", async (context) => {
+  await withCluster(4, 3, async (members, addresses) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    await close(members[2]);
+    let sawJoint = false;
+    const learner = members[3].node;
+    const original = learner.handleAppendEntries.bind(learner);
+    context.mock.method(learner, "handleAppendEntries", (request: AppendEntriesRequest) => {
+      const result = original(request);
+      if (result.success && request.entries.some((entry) => entry.config?.phase === "joint")) {
+        sawJoint = true;
+        assert.equal(learner.role, "FOLLOWER");
+        assert.equal(learner.joinRequest.learner, false);
+      }
+      return result;
+    });
+    assert.deepEqual(await leader.add({ address: addresses[3] }), { ok: true, result: { phase: "final" } });
+    assert.equal(sawJoint, true);
+    assert.ok(finalIds(leader, addresses.map((node) => node.id)));
+  });
+});
+
 test("a new Leader completes a persisted joint transition after the old Leader dies", async (context) => {
   await withCluster(5, 4, async (members, addresses, make) => {
     const old = members[0].node;
