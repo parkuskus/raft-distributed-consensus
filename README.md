@@ -40,6 +40,8 @@ docker compose start node-1     # nyalakan lagi dengan alamat dan state yang sam
 
 Tiga node sisa akan memilih Leader baru dengan term lebih tinggi. Node yang dinyalakan lagi memuat `currentTerm`/`votedFor` dari disk dan kembali sebagai Follower Leader baru.
 
+Respons RequestVote dengan term lebih tinggi selalu disimpan dan membuat node turun menjadi Follower, termasuk jika respons datang setelah node memenangkan election atau sudah turun. Grant hanya dihitung untuk term election yang masih aktif; respons dari term lama tidak menambah vote.
+
 Timing dapat diubah tanpa mengedit kode. Default sesuai keputusan tim adalah heartbeat `500` ms, RPC timeout `1000` ms, dan election timeout acak `2000`–`4000` ms. Set variabel berikut sebagai positive integer sebelum menjalankan Compose; Compose meneruskannya ke semua node. Nilai yang sama dapat diatur di environment saat menjalankan server langsung.
 
 | Variabel | Default | Keterangan |

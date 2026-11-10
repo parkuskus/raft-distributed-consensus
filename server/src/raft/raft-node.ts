@@ -183,13 +183,19 @@ export class RaftNode {
     await Promise.all(this.peers.filter((peer) => this.isVoter(peer.id)).map(async (peer) => {
       logAction(this.address, this.currentRole, `requesting vote from ${peer.id} for term ${term}`);
       const result = await rpc(peer, "POST", "/raft/request-vote", request, isRequestVoteResponse, this.rpcTimeoutMs);
+      // A higher term is authoritative even after this election has already ended.
+      if (result.ok && result.value.term > this.currentTerm) {
+        this.observeHigherTerm(result.value.term, `vote response from ${peer.id}`);
+        return;
+      }
       if (!stillCandidate()) return;
       if (!result.ok) {
         logAction(this.address, this.currentRole, `vote request to ${peer.id} failed (${result.error.kind})`);
         return;
       }
-      if (result.value.term > this.currentTerm) {
-        this.observeHigherTerm(result.value.term, `vote response from ${peer.id}`);
+      if (result.value.term !== term) {
+        logAction(this.address, this.currentRole,
+          `ignored vote response from ${peer.id} for stale term ${result.value.term} (election term ${term})`);
         return;
       }
       if (!result.value.voteGranted) {
