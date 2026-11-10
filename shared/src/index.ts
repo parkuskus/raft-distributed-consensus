@@ -1,5 +1,8 @@
 export type NodeAddress = { id: string; host: string; port: number };
 export type NodeRole = "LEADER" | "FOLLOWER" | "CANDIDATE" | "LEARNER";
+export type ClusterConfiguration =
+  | { phase: "final"; voters: NodeAddress[] }
+  | { phase: "joint"; oldVoters: NodeAddress[]; newVoters: NodeAddress[] };
 
 export type LogEntry = {
   index: number;
@@ -9,7 +12,7 @@ export type LogEntry = {
   args?: string[];
   clientId?: string;
   seq?: number;
-  config?: unknown;
+  config?: ClusterConfiguration;
 };
 
 export type AppendEntriesRequest = {
@@ -49,10 +52,18 @@ export type RequestLogResponse = ClientResponse<{
   commitIndex: number;
 }>;
 
-export type ClusterChangeRequest = { address: NodeAddress };
+export type ClusterChangeRequest = { address: NodeAddress; learner?: boolean; admissionIndex?: number };
 export type ClusterChangeResponse = ClientResponse<{
   phase?: "learner" | "joint" | "final";
 }>;
+export type AdmitLearnerRequest = {
+  term: number;
+  address: NodeAddress;
+  leader: NodeAddress;
+  initialNodes: NodeAddress[];
+  admissionIndex: number;
+};
+export type AdmitLearnerResponse = { term: number; accepted: boolean; error?: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,10 +75,40 @@ export function isNodeAddress(value: unknown): value is NodeAddress {
     Number.isInteger(value.port) && Number(value.port) >= 1 && Number(value.port) <= 65535;
 }
 
+export function isNodeList(value: unknown): value is NodeAddress[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isNodeAddress) &&
+    new Set(value.map((node) => node.id)).size === value.length &&
+    new Set(value.map((node) => JSON.stringify([node.host.toLowerCase(), node.port]))).size === value.length;
+}
+
+export function isClusterConfiguration(value: unknown): value is ClusterConfiguration {
+  if (!isRecord(value)) return false;
+  if (value.phase === "final") return isNodeList(value.voters);
+  if (value.phase !== "joint" || !isNodeList(value.oldVoters) || !isNodeList(value.newVoters)) return false;
+  const addresses = new Map<string, NodeAddress>();
+  for (const node of [...value.oldVoters, ...value.newVoters]) {
+    const previous = addresses.get(node.id);
+    if (previous && (previous.host.toLowerCase() !== node.host.toLowerCase() || previous.port !== node.port)) return false;
+    addresses.set(node.id, node);
+  }
+  return isNodeList([...addresses.values()]);
+}
+
+export function isAdmitLearnerRequest(value: unknown): value is AdmitLearnerRequest {
+  return isRecord(value) && isNonNegativeInteger(value.term) && isNodeAddress(value.address) && isNodeAddress(value.leader) &&
+    isNodeList(value.initialNodes) && isNonNegativeInteger(value.admissionIndex) && Number(value.admissionIndex) > 0;
+}
+
+export function isAdmitLearnerResponse(value: unknown): value is AdmitLearnerResponse {
+  return isRecord(value) && isNonNegativeInteger(value.term) && typeof value.accepted === "boolean" &&
+    (value.error === undefined || typeof value.error === "string");
+}
+
 export function isLogEntry(value: unknown): value is LogEntry {
   if (!isRecord(value) || !isNonNegativeInteger(value.index) || !isNonNegativeInteger(value.term) ||
       !["command", "config", "noop"].includes(String(value.type))) return false;
-  return (value.command === undefined || typeof value.command === "string") &&
+  return (value.type !== "config" || isClusterConfiguration(value.config)) &&
+    (value.command === undefined || typeof value.command === "string") &&
     (value.args === undefined || (Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string"))) &&
     (value.clientId === undefined || typeof value.clientId === "string") &&
     (value.seq === undefined || isNonNegativeInteger(value.seq));
