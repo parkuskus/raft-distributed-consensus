@@ -16,16 +16,26 @@ export async function rpc<T>(
   body: unknown,
   validateResponse: RpcResponseValidator<T>,
   timeoutMs = 1000,
+  externalSignal?: AbortSignal,
 ): Promise<RpcResult<T>> {
   const hostname = address.host.includes(":") && !address.host.startsWith("[")
     ? `[${address.host}]`
     : address.host;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const controller = externalSignal ? new AbortController() : undefined;
+  const abortExternal = () => controller?.abort(externalSignal?.reason);
+  const abortTimeout = () => controller?.abort(timeoutSignal.reason);
+  if (controller) {
+    externalSignal!.addEventListener("abort", abortExternal, { once: true });
+    timeoutSignal.addEventListener("abort", abortTimeout, { once: true });
+    if (externalSignal!.aborted) abortExternal();
+  }
   try {
     const response = await fetch(`http://${hostname}:${address.port}${path}`, {
       method,
       headers: body === undefined ? undefined : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: controller?.signal ?? timeoutSignal,
     });
     if (!response.ok) {
       return {
@@ -58,5 +68,8 @@ export async function rpc<T>(
         message: error instanceof Error ? error.message : String(error),
       },
     };
+  } finally {
+    externalSignal?.removeEventListener("abort", abortExternal);
+    timeoutSignal.removeEventListener("abort", abortTimeout);
   }
 }

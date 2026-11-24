@@ -2,6 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type {
   AppendEntriesRequest,
   AppendEntriesResponse,
+  AdmitLearnerRequest,
+  AdmitLearnerResponse,
   ClusterChangeRequest,
   ClusterChangeResponse,
   ClientResponse,
@@ -11,9 +13,11 @@ import type {
   RequestVoteRequest,
   RequestVoteResponse,
 } from "@raft/shared";
+import { isAdmitLearnerRequest, isLogEntry } from "@raft/shared";
 
 type MaybePromise<T> = T | Promise<T>;
 export type HttpHandlers = {
+  admitLearner?: (request: AdmitLearnerRequest) => MaybePromise<AdmitLearnerResponse>;
   appendEntries: (request: AppendEntriesRequest) => MaybePromise<AppendEntriesResponse>;
   requestVote: (request: RequestVoteRequest) => MaybePromise<RequestVoteResponse>;
   execute: (request: ExecuteRequest) => MaybePromise<ClientResponse<unknown>>;
@@ -36,10 +40,6 @@ const isString = (value: unknown) => typeof value === "string" && value.length >
 const isAddress = (value: unknown): value is NodeAddress =>
   isRecord(value) && isString(value.id) && isString(value.host) &&
   Number.isInteger(value.port) && Number(value.port) > 0 && Number(value.port) <= 65535;
-const isLogEntry = (value: unknown) =>
-  isRecord(value) && isInteger(value.index) && isInteger(value.term) &&
-  ["command", "config", "noop"].includes(String(value.type));
-
 const validators: Record<string, (body: unknown) => boolean> = {
   appendEntries: (body) => isRecord(body) && isInteger(body.term) && isString(body.leaderId) &&
     isInteger(body.prevLogIndex) && isInteger(body.prevLogTerm) &&
@@ -50,7 +50,9 @@ const validators: Record<string, (body: unknown) => boolean> = {
     ["ping", "get", "set", "strln", "strlen", "del", "append"].includes(String(body.command)) &&
     Array.isArray(body.args) && body.args.every((arg) => typeof arg === "string") &&
     isString(body.clientId) && isInteger(body.seq),
-  clusterChange: (body) => isRecord(body) && isAddress(body.address),
+  clusterChange: (body) => isRecord(body) && isAddress(body.address) &&
+    (body.learner === undefined || typeof body.learner === "boolean") &&
+    (body.admissionIndex === undefined || (isInteger(body.admissionIndex) && Number(body.admissionIndex) > 0)),
 };
 
 const corsOrigins = new Set(["http://localhost:5173", "http://127.0.0.1:5173"]);
@@ -105,6 +107,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
       method: "POST", validate: validators.clusterChange,
       handle: (body) => handlers.remove(body as ClusterChangeRequest),
     },
+  };
+  if (handlers.admitLearner) routes["POST /raft/admit-learner"] = {
+    method: "POST", validate: isAdmitLearnerRequest,
+    handle: (body) => handlers.admitLearner!(body as AdmitLearnerRequest),
   };
 
   return createServer(async (request, response) => {

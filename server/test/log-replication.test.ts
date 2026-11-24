@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { NodeAddress } from "@raft/shared";
+import type { ExecuteRequest, NodeAddress } from "@raft/shared";
 import { RaftNode } from "../src/raft/raft-node.ts";
 import { createHttpServer } from "../src/http/server.ts";
 
@@ -83,6 +83,13 @@ async function execute(node: RaftNode, command: string, args: string[], clientId
   return response.json();
 }
 
+async function executeRequest(node: RaftNode, request: ExecuteRequest, signal?: AbortSignal) {
+  const response = await fetch(`http://${node.address.host}:${node.address.port}/client/execute`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal,
+  });
+  return response.json();
+}
+
 async function waitFor(predicate: () => boolean, timeoutMs = 2000) {
   const deadline = Date.now() + timeoutMs;
   while (!predicate() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -131,8 +138,8 @@ test("demo log replication: commands on the Leader replicate and apply on every 
   });
 });
 
-test("demo election: new Leader keeps committed data and a wiped node catches up", async () => {
-  await withCluster(4, async (members, make, directory) => {
+test("demo election: new Leader keeps committed data and a restarted node catches up", async () => {
+  await withCluster(4, async (members, make) => {
     assert.equal(await members[0].node.startElection(), true);
     await execute(members[0].node, "set", ["1", "ABC"]);
     await execute(members[0].node, "set", ["2", "SIS"]);
@@ -150,8 +157,7 @@ test("demo election: new Leader keeps committed data and a wiped node catches up
     await execute(leader, "append", ["2", "TE"]);
     await execute(leader, "append", ["2", "R"]);
 
-    // D-E4..E6: node-1 comes back at the same address with an empty log and catches up.
-    rmSync(join(directory, "node-1.json"), { force: true });
+    // D-E4..E6: node-1 comes back at the same address with its persisted state and catches up.
     members[0].node = make(0);
     members[0].server = await listen(members[0].node);
     await execute(leader, "set", ["3", ""]);
@@ -200,5 +206,115 @@ test("retrying the same clientId/seq never applies the command twice", async () 
     assert.deepEqual(await leader.execute(request), { ok: true, result: "OK" });
     assert.deepEqual(await leader.execute(request), { ok: true, result: "OK" });
     assert.equal(leader.store.get("k"), "x");
+  });
+});
+
+test("HTTP request_log rejects a partitioned Leader and redirects a Follower", async () => {
+  await withCluster(4, async (members) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    await execute(leader, "set", ["k", "v"]);
+    const readLog = async (node: RaftNode) =>
+      (await fetch(`http://${node.address.host}:${node.address.port}/client/request-log`)).json();
+    assert.equal((await readLog(leader)).ok, true);
+    await close(members[2]);
+    await close(members[3]);
+
+    assert.deepEqual(await readLog(leader), { ok: false, error: "NO_QUORUM" });
+    assert.deepEqual(await readLog(members[1].node), { ok: false, error: "NOT_LEADER", leader: leader.address });
+  });
+});
+
+test("concurrent payloads for one clientId/seq execute only the first committed request", async () => {
+  await withCluster(3, async (members) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    const request: ExecuteRequest = { command: "append", args: ["k", "x"], clientId: "concurrent", seq: 1 };
+    const results = await Promise.all([
+      leader.execute(request),
+      leader.execute({ ...request, args: ["k", "y"] }),
+    ]);
+
+    assert.deepEqual(results, [{ ok: true, result: "OK" }, { ok: false, error: "REQUEST_CONFLICT" }]);
+    assert.equal(leader.store.get("k"), "x");
+    assert.deepEqual(await executeRequest(leader, request), { ok: true, result: "OK" });
+    assert.equal(leader.store.get("k"), "x");
+  });
+});
+
+test("an uncommitted request survives NO_QUORUM and restart and is applied once on retry", async () => {
+  await withCluster(4, async (members, make) => {
+    const original = members[0].node;
+    assert.equal(await original.startElection(), true);
+    await close(members[2]);
+    await close(members[3]);
+    const request: ExecuteRequest = { command: "append", args: ["k", "x"], clientId: "restart-retry", seq: 1 };
+    assert.deepEqual(await executeRequest(original, request), { ok: false, error: "NO_QUORUM" });
+    assert.equal(original.store.get("k"), "");
+    assert.equal(original.log.at(-1)?.clientId, request.clientId);
+    assert.ok(original.log.at(-1)!.index > original.commitIndex);
+    await close(members[0]);
+
+    const restarted = make(0);
+    members[0].node = restarted;
+    members[0].server = await listen(restarted);
+    await restarted.start();
+    assert.equal(restarted.store.get("k"), "");
+    members[2].server = await listen(members[2].node);
+    members[3].server = await listen(members[3].node);
+    assert.equal(await restarted.startElection(), true);
+
+    assert.deepEqual(await executeRequest(restarted, request), { ok: true, result: "OK" });
+    assert.equal(restarted.store.get("k"), "x");
+    assert.deepEqual(await executeRequest(restarted, request), { ok: true, result: "OK" });
+    await waitFor(() => members.every((member) => sameLogAs(restarted, member.node)));
+    assert.ok(members.every((member) => member.node.store.get("k") === "x"));
+  });
+});
+
+test("a timed-out committed response is recovered after failover and persistent restart", async (context) => {
+  await withCluster(4, async (members, make) => {
+    const original = members[0].node;
+    assert.equal(await original.startElection(), true);
+    await execute(original, "set", ["k", "original"]);
+    const request: ExecuteRequest = { command: "del", args: ["k"], clientId: "lost-response", seq: 1 };
+    let release!: () => void;
+    const heldResponse = new Promise<void>((resolve) => { release = resolve; });
+    let committed = false;
+    const executeOriginal = original.execute.bind(original);
+    context.mock.method(original, "execute", async (incoming: ExecuteRequest) => {
+      const result = await executeOriginal(incoming);
+      if (incoming.clientId === request.clientId && incoming.seq === request.seq) {
+        assert.deepEqual(result, { ok: true, result: "original" });
+        committed = true;
+        await heldResponse;
+      }
+      return result;
+    });
+    try {
+      await Promise.all([
+        assert.rejects(executeRequest(original, request, AbortSignal.timeout(1000)), { name: "TimeoutError" }),
+        waitFor(() => committed),
+      ]);
+    } finally {
+      release();
+    }
+    assert.equal(original.store.get("k"), "");
+    await waitFor(() => members.every((member) => sameLogAs(original, member.node)));
+    await close(members[0]);
+    const leader = members[1].node;
+    assert.equal(await leader.startElection(), true);
+    assert.deepEqual(await executeRequest(leader, request), { ok: true, result: "original" });
+
+    const restarted = make(0);
+    members[0].node = restarted;
+    members[0].server = await listen(restarted);
+    await restarted.start();
+    await waitFor(() => sameLogAs(leader, restarted));
+    assert.equal(restarted.store.get("k"), "");
+    assert.deepEqual(await executeRequest(leader, { ...request, command: "get" }),
+      { ok: false, error: "REQUEST_CONFLICT" });
+    assert.deepEqual(await executeRequest(leader, request), { ok: true, result: "original" });
+    assert.equal(leader.store.get("k"), "");
   });
 });

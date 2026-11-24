@@ -14,7 +14,8 @@
   "scripts": {
     "server": "npm run dev --workspace @raft/server --",
     "client": "npm run dev --workspace @raft/client --",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test:tc && npm run test --workspaces --if-present",
+    "test:tc": "bash scripts/test-tc-controls.sh",
     "typecheck": "npm run typecheck --workspace @raft/shared && npm run typecheck --workspace @raft/server && npm run typecheck --workspace @raft/client"
   },
   "devDependencies": {

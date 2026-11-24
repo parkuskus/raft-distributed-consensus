@@ -53,11 +53,12 @@ export function nextCommitIndex(
   currentTerm: number,
   voterIds: readonly string[],
   matchIndexOf: (id: string) => number,
+  quorum: (ids: Iterable<string>) => boolean = (ids) => hasQuorum(ids, voterIds),
 ): number {
   for (let index = log.length; index > commitIndex; index--) {
     // Terms never decrease along the log, so nothing older can be from the current term.
     if (log[index - 1].term !== currentTerm) break;
-    if (hasQuorum(voterIds.filter((id) => matchIndexOf(id) >= index), voterIds)) return index;
+    if (quorum(voterIds.filter((id) => matchIndexOf(id) >= index))) return index;
   }
   return commitIndex;
 }

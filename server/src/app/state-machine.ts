@@ -6,18 +6,22 @@ export const commandArity: Record<string, number> = { get: 1, strln: 1, del: 1, 
 // Applies committed log entries to the KVStore exactly once per (clientId, seq).
 export class StateMachine {
   readonly store = new KVStore();
-  private readonly sessions = new Map<string, { seq: number; response: ClientResponse<unknown> }>();
+  private readonly sessions = new Map<string, { seq: number; payload: string; response: ClientResponse<unknown> }>();
 
   apply(entry: LogEntry): ClientResponse<unknown> | undefined {
     if (entry.type !== "command" || entry.command === undefined) return undefined;
+    // An immutable, unambiguous representation of the command and all string arguments.
+    const payload = JSON.stringify([entry.command, entry.args ?? []]);
     const session = entry.clientId === undefined ? undefined : this.sessions.get(entry.clientId);
     if (session && entry.seq !== undefined) {
-      if (entry.seq === session.seq) return session.response;
+      if (entry.seq === session.seq) return payload === session.payload
+        ? session.response
+        : { ok: false, error: "REQUEST_CONFLICT" };
       if (entry.seq < session.seq) return { ok: false, error: "STALE_REQUEST" };
     }
     const response = this.run(entry.command, entry.args ?? []);
     if (entry.clientId !== undefined && entry.seq !== undefined) {
-      this.sessions.set(entry.clientId, { seq: entry.seq, response });
+      this.sessions.set(entry.clientId, { seq: entry.seq, payload, response });
     }
     return response;
   }

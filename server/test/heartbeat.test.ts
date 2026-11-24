@@ -25,7 +25,8 @@ async function reserveAddresses(count: number): Promise<NodeAddress[]> {
   return addresses;
 }
 
-function makeNode(address: NodeAddress, nodes: NodeAddress[], directory: string, rpcTimeoutMs = 50) {
+// Heartbeat/election assertions must tolerate parallel test files doing synchronous fsync.
+function makeNode(address: NodeAddress, nodes: NodeAddress[], directory: string, rpcTimeoutMs = 250) {
   return new RaftNode({
     address,
     nodes,
@@ -315,7 +316,8 @@ test("stopHeartbeat prevents further periodic heartbeat delivery", async () => {
 test("Leader ping succeeds with a fresh quorum of three out of four voters", async () => {
   const addresses = await reserveAddresses(4);
   const { directory, cleanup } = withTempDirectory();
-  const nodes = addresses.map((address) => makeNode(address, addresses, directory));
+  // This checks quorum membership, not latency under concurrent filesystem-heavy test files.
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 250));
   const servers: Server[] = [];
   try {
     servers.push(await listenNode(nodes[1]), await listenNode(nodes[2]));
@@ -338,7 +340,7 @@ test("Leader ping succeeds with a fresh quorum of three out of four voters", asy
 test("higher-term peer response steps down the Leader and persists the term", async () => {
   const addresses = await reserveAddresses(4);
   const { directory, cleanup } = withTempDirectory();
-  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 50));
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 250));
   const servers: Server[] = [];
   try {
     servers.push(await listenNode(nodes[1]));
@@ -366,7 +368,7 @@ test("higher-term peer response steps down the Leader and persists the term", as
 test("former Leader restarts as a Follower with its persisted term and vote", async () => {
   const addresses = await reserveAddresses(3);
   const { directory, cleanup } = withTempDirectory();
-  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 50));
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 250));
   const servers: Server[] = [];
   try {
     servers.push(await listenNode(nodes[1]));
@@ -416,7 +418,7 @@ test("cluster startup rejects duplicate host/port voter endpoints", () => {
 test("Leader ping returns NO_QUORUM when only two of four voters respond", async () => {
   const addresses = await reserveAddresses(4);
   const { directory, cleanup } = withTempDirectory();
-  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 25));
+  const nodes = addresses.map((address) => makeNode(address, addresses, directory, 250));
   const servers: Server[] = [];
   try {
     servers.push(await listenNode(nodes[1]));

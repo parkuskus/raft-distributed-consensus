@@ -10,13 +10,18 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { LogEntry } from "@raft/shared";
+import { isLogEntry, isNodeList, type LogEntry, type NodeAddress } from "@raft/shared";
+import { validConfigurationHistory } from "./configuration.js";
 
 export type RaftPersistentState = {
   currentTerm: number;
   votedFor: string | null;
   log: LogEntry[];
   commitIndex: number;
+  initialNodes?: NodeAddress[];
+  learner?: boolean;
+  admissionIndex?: number;
+  admissionTerm?: number;
 };
 
 const initialState = (): RaftPersistentState => ({
@@ -26,29 +31,25 @@ const initialState = (): RaftPersistentState => ({
   commitIndex: 0,
 });
 
-function isLogEntry(value: unknown): value is LogEntry {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  return Number.isSafeInteger(entry.index) && Number(entry.index) >= 0 &&
-    Number.isSafeInteger(entry.term) && Number(entry.term) >= 0 &&
-    ["command", "config", "noop"].includes(String(entry.type)) &&
-    (entry.command === undefined || typeof entry.command === "string") &&
-    (entry.args === undefined || (Array.isArray(entry.args) && entry.args.every((arg) => typeof arg === "string"))) &&
-    (entry.clientId === undefined || typeof entry.clientId === "string") &&
-    (entry.seq === undefined || (Number.isSafeInteger(entry.seq) && Number(entry.seq) >= 0));
-}
-
 function isState(value: unknown): value is RaftPersistentState {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const state = value as Record<string, unknown>;
   if (!(Number.isSafeInteger(state.currentTerm) && Number(state.currentTerm) >= 0 &&
     (state.votedFor === null || typeof state.votedFor === "string") &&
     Array.isArray(state.log) && state.log.every(isLogEntry) &&
-    Number.isSafeInteger(state.commitIndex) && Number(state.commitIndex) >= 0)) return false;
+    Number.isSafeInteger(state.commitIndex) && Number(state.commitIndex) >= 0 &&
+    (state.initialNodes === undefined || isNodeList(state.initialNodes)) &&
+    (state.learner === undefined || typeof state.learner === "boolean") &&
+    (state.admissionIndex === undefined || (Number.isSafeInteger(state.admissionIndex) && Number(state.admissionIndex) > 0)) &&
+    (state.admissionTerm === undefined || (state.admissionIndex !== undefined && Number.isSafeInteger(state.admissionTerm) &&
+      Number(state.admissionTerm) >= 0 && Number(state.admissionTerm) <= Number(state.currentTerm))))) return false;
   const currentTerm = Number(state.currentTerm);
   const log = state.log as LogEntry[];
   // shortcut: assumes no log compaction; make bounds snapshot-aware when compaction is added.
-  return Number(state.commitIndex) <= log.length && log.every((entry, index) =>
+  return Number(state.commitIndex) <= log.length &&
+    (!log.some((entry) => entry.type === "config") ||
+      (isNodeList(state.initialNodes) && validConfigurationHistory(state.initialNodes, log, Number(state.commitIndex)))) &&
+    log.every((entry, index) =>
     entry.index === index + 1 && entry.term <= currentTerm &&
     (index === 0 || log[index - 1].term <= entry.term));
 }

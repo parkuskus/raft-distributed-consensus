@@ -1,6 +1,9 @@
-/docs/
+/docs/*
+!/docs/demo.md
 /extra/
 node_modules/
 dist/
 .env
 *.tsbuildinfo
+/data/
+/server/data/

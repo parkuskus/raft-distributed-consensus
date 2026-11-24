@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ExecuteResponse } from "@raft/shared";
 import {
   callWithRedirect,
+  executeCall,
   isDefinitive,
   resolveLeader,
   type NodeEndpoint,
@@ -13,6 +14,7 @@ import { ClientSession } from "../src/lib/session";
 const book: NodeEndpoint[] = [1, 2, 3, 4].map((i) => ({ id: `node-${i}`, url: `http://127.0.0.1:700${i}` }));
 const noSleep = { sleep: async () => {}, retryDelayMs: 0 };
 const leaderHint = (id: string) => ({ id, host: id, port: 7000 + Number(id.slice(-1)) });
+const answered = (response: ExecuteResponse) => ({ kind: "answered" as const, response, node: book[0], hops: [] });
 
 function scripted(responses: Record<string, Array<Transport<ExecuteResponse>>>) {
   const calls: string[] = [];
@@ -71,7 +73,6 @@ test("redirect gives up with an unknown outcome when no Leader answers", async (
 });
 
 test("only answers other than NO_QUORUM are definitive", () => {
-  const answered = (response: ExecuteResponse) => ({ kind: "answered" as const, response, node: book[0], hops: [] });
   assert.equal(isDefinitive(answered({ ok: true, result: "OK" })), true);
   assert.equal(isDefinitive(answered({ ok: false, error: "STALE_REQUEST" })), true);
   assert.equal(isDefinitive(answered({ ok: false, error: "NO_QUORUM" })), false);
@@ -94,11 +95,87 @@ test("session keeps one pending request and only advances seq when completed", (
   assert.equal(reloaded.state.clientId, "client-a");
   assert.deepEqual(reloaded.state.pending, { seq: 1, command: "set", args: ["1", "A"] });
 
-  reloaded.complete(1);
+  reloaded.complete(1, answered({ ok: true, result: "OK" }));
   assert.equal(reloaded.begin("get", ["1"]).seq, 2);
-  reloaded.discard();
+  reloaded.complete(2, answered({ ok: true, result: "A" }));
   assert.equal(reloaded.state.nextSeq, 3);
   assert.equal(reloaded.state.pending, null);
+});
+
+test("unknown outcomes and mismatched completions keep the pending request and sequence", () => {
+  const storage = memoryStorage();
+  const session = new ClientSession(storage, () => "client-a");
+  const pending = session.begin("append", ["k", "x"]);
+
+  session.complete(pending.seq, answered({ ok: false, error: "NO_QUORUM" }));
+  session.complete(pending.seq, { kind: "unknown", reason: "timeout", hops: [] });
+  session.complete(pending.seq + 1, answered({ ok: true, result: "OK" }));
+
+  const reloaded = new ClientSession(storage, () => "unused-id");
+  assert.equal(reloaded.state.nextSeq, 1);
+  assert.deepEqual(reloaded.state.pending, pending);
+  assert.throws(() => reloaded.begin("set", ["k", "other"]), /unresolved/);
+
+  reloaded.complete(pending.seq, answered({ ok: true, result: "OK" }));
+  assert.equal(reloaded.state.pending, null);
+  assert.equal(reloaded.begin("get", ["k"]).seq, 2);
+});
+
+test("a definitive application error resolves the request without blocking later commands", () => {
+  const session = new ClientSession(memoryStorage(), () => "client-a");
+  const pending = session.begin("get", ["k"]);
+
+  session.complete(pending.seq, answered({ ok: false, error: "STALE_REQUEST" }));
+
+  assert.equal(session.state.pending, null);
+  assert.equal(session.begin("ping", []).seq, 2);
+});
+
+test("retry after timeout, reload, and NO_QUORUM keeps the same payload through redirect", async (context) => {
+  const storage = memoryStorage();
+  const session = new ClientSession(storage, () => "client-a");
+  const pending = session.begin("append", ["k", "x"]);
+  const payloads: unknown[] = [];
+  const urls: string[] = [];
+  context.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    urls.push(url);
+    payloads.push(JSON.parse(String(init.body)));
+    switch (payloads.length) {
+      case 1: throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+      case 2: return Response.json({ ok: false, error: "NO_QUORUM" });
+      case 3: return Response.json({ ok: false, error: "NOT_LEADER", leader: leaderHint("node-2") });
+      default: return Response.json({ ok: true, result: "OK" });
+    }
+  });
+  const send = (current: ClientSession, maxAttempts = 5) => {
+    const request = current.state.pending!;
+    return callWithRedirect(book[0], book, executeCall({
+      clientId: current.state.clientId, ...request,
+    }), { ...noSleep, maxAttempts });
+  };
+
+  const timeout = await send(session, 1);
+  assert.equal(timeout.kind, "unknown");
+  session.complete(pending.seq, timeout);
+  assert.deepEqual(session.state.pending, pending);
+
+  const reloaded = new ClientSession(storage, () => "unused-id");
+  const noQuorum = await send(reloaded);
+  assert.deepEqual(noQuorum.kind === "answered" && noQuorum.response, { ok: false, error: "NO_QUORUM" });
+  reloaded.complete(pending.seq, noQuorum);
+  assert.equal(reloaded.state.nextSeq, pending.seq);
+  assert.throws(() => reloaded.begin("append", ["k", "another"]), /unresolved/);
+
+  const success = await send(reloaded);
+  assert.deepEqual(success.kind === "answered" && success.response, { ok: true, result: "OK" });
+  assert.deepEqual(success.hops.map((hop) => hop.outcome), ["NOT_LEADER -> node-2", "OK"]);
+  reloaded.complete(pending.seq, success);
+
+  assert.equal(reloaded.state.pending, null);
+  assert.equal(reloaded.state.nextSeq, 2);
+  assert.deepEqual(payloads, Array.from({ length: 4 }, () => ({ clientId: "client-a", ...pending })));
+  assert.equal(urls[3], `${book[1].url}/client/execute`);
+  assert.equal(reloaded.begin("get", ["k"]).seq, 2);
 });
 
 test("separate sessions get distinct client ids", () => {

@@ -11,13 +11,13 @@ import { DEFAULT_NODES, isValidEndpoint, loadNodes, saveNodes } from "./lib/addr
 import {
   callWithRedirect,
   executeCall,
-  isDefinitive,
   requestLogCall,
   type Hop,
   type NodeEndpoint,
   type RedirectResult,
 } from "./lib/raft-client";
 import { ClientSession, type PendingRequest } from "./lib/session";
+import { MembershipPanel } from "./MembershipPanel";
 
 type HistoryItem = {
   id: number;
@@ -93,7 +93,7 @@ export function App() {
         clientId: sessionState.clientId,
         seq: request.seq,
       }));
-      if (isDefinitive(result)) session.complete(request.seq);
+      session.complete(request.seq, result);
       setSessionState(session.state);
       record(`#${request.seq} ${formatCommand(request.command, request.args)}`, result.hops, describe(request.command, result));
     } finally {
@@ -136,7 +136,7 @@ export function App() {
       return;
     }
     if (parsed.kind === "execute" && pending) {
-      setLineError(`resolve request #${pending.seq} first (Retry or Discard)`);
+      setLineError(`retry request #${pending.seq} before sending another command`);
       return;
     }
     setLineError(null);
@@ -203,8 +203,8 @@ export function App() {
             <button type="button" onClick={() => {
               const index = nodes.length + 1;
               updateNodes([...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }]);
-            }}>Add node</button>
-            <button type="button" className="ghost" onClick={() => updateNodes(DEFAULT_NODES)}>Reset</button>
+            }}>Add address</button>
+            <button type="button" className="ghost" onClick={() => updateNodes(DEFAULT_NODES)}>Reset addresses</button>
           </div>
         </aside>
 
@@ -256,18 +256,22 @@ export function App() {
               <div className="pending" role="status">
                 <p>
                   <strong>#{pending.seq} {formatCommand(pending.command, pending.args)}</strong> has no definitive result yet.
-                  Retrying re-sends the same clientId and seq, so it cannot run twice.
+                  Select a reachable node and retry this request before sending another command.
                 </p>
                 <div className="row">
-                  <button type="button" className="primary" onClick={() => void send(pending)}>Retry</button>
-                  <button type="button" className="ghost" onClick={() => {
-                    session.discard();
-                    setSessionState(session.state);
-                  }}>Discard</button>
+                  <button type="button" className="primary" disabled={!target} onClick={() => void send(pending)}>Retry</button>
                 </div>
               </div>
             )}
           </section>
+
+          <MembershipPanel target={target} nodes={validNodes} onResult={record} onAddedAddress={(endpoint) => {
+            setNodes((current) => {
+              const next = [...current.filter((node) => node.id !== endpoint.id), endpoint];
+              saveNodes(safeStorage("local"), next);
+              return next;
+            });
+          }} />
 
           {logView && (
             <section className="panel">
