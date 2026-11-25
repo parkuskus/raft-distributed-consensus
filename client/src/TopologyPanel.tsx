@@ -25,6 +25,7 @@ type MapGesture =
   | { kind: "pan"; pointerId: number; start: Point; origin: MapView }
   | { kind: "pinch"; pointerIds: [number, number]; startDistance: number; startScale: number; anchor: Point }
   | null;
+type NodeDrag = { pointerId: number; index: number; start: Point; startClient: Point; origin: Point; moved: boolean };
 
 const INITIAL_MAP_VIEW: MapView = { scale: 1, x: 0, y: 0 };
 
@@ -45,6 +46,13 @@ function constrainMapView(view: MapView, width: number, height: number): MapView
 
 function distanceBetween(a: Point, b: Point) {
   return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+function constrainNodePosition(point: Point, width: number, height: number): Point {
+  return {
+    x: Math.max(70, Math.min(width - 70, point.x)),
+    y: Math.max(60, Math.min(Math.max(60, height - 80), point.y)),
+  };
 }
 
 function position(index: number, count: number) {
@@ -75,11 +83,17 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
   const [scanning, setScanning] = useState(false);
   const [mapView, setMapViewState] = useState(INITIAL_MAP_VIEW);
   const [isPanning, setIsPanning] = useState(false);
+  const [isDraggingNode, setIsDraggingNode] = useState(false);
+  const [hasCustomLayout, setHasCustomLayout] = useState(false);
+  const [nodePositions, setNodePositions] = useState<Point[]>(() => nodes.map((_, index) => position(index, nodes.length)));
   const inFlight = useRef(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const mapViewRef = useRef(mapView);
+  const nodePositionsRef = useRef(nodePositions);
   const pointers = useRef(new Map<number, PointerPosition>());
   const gesture = useRef<MapGesture>(null);
+  const nodeDrag = useRef<NodeDrag | null>(null);
+  const suppressNodeClick = useRef(false);
   const addresses = JSON.stringify(nodes.map(({ id, url }) => [id, url]));
   const current = snapshot?.addresses === addresses ? snapshot : null;
   const canvasWidth = 960;
@@ -89,6 +103,13 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
     const constrained = constrainMapView(next, canvasWidth, height);
     mapViewRef.current = constrained;
     setMapViewState(constrained);
+  };
+
+  const updateNodePosition = (index: number, point: Point) => {
+    const next = nodePositionsRef.current.map((current, currentIndex) =>
+      currentIndex === index ? constrainNodePosition(point, canvasWidth, height) : current);
+    nodePositionsRef.current = next;
+    setNodePositions(next);
   };
 
   const pointInMap = (clientX: number, clientY: number): Point => {
@@ -209,14 +230,77 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
     zoomAt(pointInMap(event.clientX, event.clientY), Math.exp(-delta * 0.0015));
   };
 
+  const handleNodePointerDown = (event: React.PointerEvent<SVGGElement>, index: number) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const point = pointInMap(event.clientX, event.clientY);
+    const origin = nodePositionsRef.current[index] ?? position(index, nodes.length);
+    nodeDrag.current = {
+      pointerId: event.pointerId,
+      index,
+      start: point,
+      startClient: { x: event.clientX, y: event.clientY },
+      origin,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.stopPropagation();
+  };
+
+  const handleNodePointerMove = (event: React.PointerEvent<SVGGElement>) => {
+    const activeDrag = nodeDrag.current;
+    if (!activeDrag || activeDrag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+
+    const clientDelta = distanceBetween(activeDrag.startClient, { x: event.clientX, y: event.clientY });
+    if (!activeDrag.moved && clientDelta < 3) return;
+    if (!activeDrag.moved) {
+      activeDrag.moved = true;
+      setIsDraggingNode(true);
+      setHasCustomLayout(true);
+    }
+
+    const point = pointInMap(event.clientX, event.clientY);
+    const scale = mapViewRef.current.scale;
+    updateNodePosition(activeDrag.index, {
+      x: activeDrag.origin.x + (point.x - activeDrag.start.x) / scale,
+      y: activeDrag.origin.y + (point.y - activeDrag.start.y) / scale,
+    });
+  };
+
+  const handleNodePointerEnd = (event: React.PointerEvent<SVGGElement>) => {
+    const activeDrag = nodeDrag.current;
+    if (!activeDrag || activeDrag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    nodeDrag.current = null;
+    setIsDraggingNode(false);
+    if (activeDrag.moved) {
+      suppressNodeClick.current = true;
+      window.setTimeout(() => { suppressNodeClick.current = false; }, 0);
+    }
+  };
+
+  const resetNodeLayout = () => {
+    const defaults = Array.from({ length: nodes.length }, (_, index) => position(index, nodes.length));
+    nodePositionsRef.current = defaults;
+    setNodePositions(defaults);
+    setHasCustomLayout(false);
+    updateMapView(INITIAL_MAP_VIEW);
+  };
+
   useEffect(() => {
     mapViewRef.current = INITIAL_MAP_VIEW;
     setMapViewState(INITIAL_MAP_VIEW);
+    const defaults = Array.from({ length: nodes.length }, (_, index) => position(index, nodes.length));
+    nodePositionsRef.current = defaults;
+    setNodePositions(defaults);
+    setHasCustomLayout(false);
     pointers.current.clear();
     gesture.current = null;
+    nodeDrag.current = null;
     setIsPanning(false);
-  // Reset the viewport when the set or order of nodes changes.
-  }, [addresses]);
+    setIsDraggingNode(false);
+  }, [addresses, nodes.length]);
 
   const scan = async () => {
     if (inFlight.current || nodes.length === 0) return;
@@ -245,7 +329,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
 
   return <section className="topology-panel" id="topology" aria-labelledby="topology-title">
     <div className="panel-heading">
-      <div><h2 id="topology-title">Cluster topology</h2><p>Click a node to target it · Drag to move · Scroll or pinch to zoom.</p></div>
+      <div><h2 id="topology-title">Cluster topology</h2><p>Click to target · Drag nodes to arrange · Drag empty space to pan.</p></div>
       <div className="topology-actions">
         {current && <span className="topology-time" role="status">Checked {current.checkedAt}</span>}
         <button type="button" className="primary" disabled={scanning || nodes.length === 0}
@@ -253,7 +337,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
       </div>
     </div>
     {nodes.length === 0 ? <p className="topology-empty">Add a valid node address to draw the map.</p> : <>
-      <div className={`topology-scroll${isPanning ? " is-panning" : ""}`} role="region" tabIndex={0}
+      <div className={`topology-scroll${isPanning ? " is-panning" : ""}${isDraggingNode ? " is-dragging-node" : ""}`} role="region" tabIndex={0}
         aria-label="Cluster map. Drag empty space to move. Scroll or pinch to zoom."
         onWheel={handleWheel} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd}>
@@ -266,6 +350,8 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
           <span className="topology-control-divider" aria-hidden="true" />
           <button type="button" className="topology-fit" aria-label="Fit all nodes" title="Fit all nodes"
             onClick={() => updateMapView(INITIAL_MAP_VIEW)}>Fit</button>
+          {hasCustomLayout && <button type="button" className="topology-reset-layout" aria-label="Reset node layout"
+            title="Reset node layout" onClick={resetNodeLayout}>Reset</button>}
         </div>
         <svg ref={svgRef} className="topology-canvas" viewBox={`0 0 ${canvasWidth} ${height}`} role="group"
           aria-label="Known addresses and observed Leader hints">
@@ -280,17 +366,31 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
           </defs>
           <g transform={`translate(${mapView.x} ${mapView.y}) scale(${mapView.scale})`}>
             <rect width={canvasWidth} height={height} fill={`url(#topology-grid-${idPrefix})`} />
-            {links.map(({ from, to }) => <line key={`${from}-${to}`} className="topology-link"
-              {...lineBetween(position(from, nodes.length), position(to, nodes.length))}
-              markerEnd={`url(#topology-arrow-${idPrefix})`} />)}
+            {links.map(({ from, to }) => {
+              const fromPoint = nodePositions[from] ?? position(from, nodes.length);
+              const toPoint = nodePositions[to] ?? position(to, nodes.length);
+              if (distanceBetween(fromPoint, toPoint) < 1) return null;
+              return <line key={`${from}-${to}`} className="topology-link"
+                {...lineBetween(fromPoint, toPoint)} markerEnd={`url(#topology-arrow-${idPrefix})`} />;
+            })}
             {nodes.map((node, index) => {
               const observation = current?.observations[index];
               const selected = selectedId === node.id;
-              const point = position(index, nodes.length);
+              const point = nodePositions[index] ?? position(index, nodes.length);
               return <g key={`${index}-${node.id}`} className={`topology-node ${observation?.kind ?? "unchecked"}${selected ? " selected" : ""}`}
                 transform={`translate(${point.x} ${point.y})`} role="button" tabIndex={0}
-                aria-pressed={selected} aria-label={`Select ${node.id} at ${node.url} as target. ${observation?.detail ?? "Not checked"}`}
-                onClick={() => onSelect(node.id)}
+                aria-pressed={selected} aria-label={`Click to target or drag to reposition ${node.id} at ${node.url}. ${observation?.detail ?? "Not checked"}`}
+                onPointerDown={(event) => handleNodePointerDown(event, index)}
+                onPointerMove={handleNodePointerMove} onPointerUp={handleNodePointerEnd}
+                onPointerCancel={handleNodePointerEnd}
+                onClick={(event) => {
+                  if (suppressNodeClick.current) {
+                    suppressNodeClick.current = false;
+                    event.preventDefault();
+                    return;
+                  }
+                  onSelect(node.id);
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
