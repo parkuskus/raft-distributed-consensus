@@ -31,9 +31,10 @@ type HistoryItem = {
 type LogView = { node: string; log: LogEntry[]; commitIndex: number; time: string };
 type HistoryFilter = "all" | "ok" | "attention";
 type LogFilter = "all" | "committed" | "pending";
-type View = "console" | "map" | "membership" | "log";
+type View = "overview" | "console" | "map" | "membership" | "log";
 
 const views: { id: View; label: string; icon: string; title: string; description: string }[] = [
+  { id: "overview", label: "Overview", icon: "⌖", title: "Cluster overview", description: "See the cluster in the middle and open a workspace feature around it." },
   { id: "console", label: "Console", icon: "⌘", title: "Command center", description: "Send a command and follow the response from the cluster." },
   { id: "map", label: "Node map", icon: "◌", title: "Node map", description: "Check browser addresses and inspect the Leader hints they return." },
   { id: "membership", label: "Membership", icon: "✣", title: "Membership", description: "Add or remove Raft members through the current Leader." },
@@ -73,7 +74,7 @@ export function App() {
 
   const [nodes, setNodes] = useState<NodeEndpoint[]>(() => loadNodes(safeStorage("local")));
   const [targetId, setTargetId] = useState(() => nodes[0]?.id ?? "");
-  const [activeView, setActiveView] = useState<View>("console");
+  const [activeView, setActiveView] = useState<View>("overview");
   const [nodesOpen, setNodesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -189,6 +190,11 @@ export function App() {
   const changeView = (view: View) => {
     setActiveView(view);
     setNodesOpen(false);
+  };
+
+  const openActivity = () => {
+    changeView("console");
+    window.setTimeout(() => document.getElementById("activity-title")?.focus(), 0);
   };
 
   const handleViewKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -310,6 +316,38 @@ export function App() {
         </header>
 
         <main className="workspace-main">
+          <div id="view-overview" role="tabpanel" aria-labelledby="tab-overview" hidden={activeView !== "overview"}>
+            <div className="cluster-orbit">
+              <button type="button" className="feature-card console-feature" onClick={() => changeView("console")}>
+                <span className="feature-icon" aria-hidden="true">⌘</span>
+                <span className="feature-copy"><small>01 · SEND REQUESTS</small><strong>Command console</strong><span>Run KV commands and follow each redirect.</span></span>
+                <span className="feature-arrow" aria-hidden="true">↗</span>
+              </button>
+
+              <div className="hub-center">
+                <TopologyPanel variant="hub" nodes={validNodes} selectedId={target?.id} onSelect={setTargetId} />
+              </div>
+
+              <button type="button" className="feature-card membership-feature" onClick={() => changeView("membership")}>
+                <span className="feature-icon" aria-hidden="true">✣</span>
+                <span className="feature-copy"><small>02 · CONFIGURE NODES</small><strong>Membership</strong><span>Add learners and commit cluster changes.</span></span>
+                <span className="feature-arrow" aria-hidden="true">↗</span>
+              </button>
+
+              <button type="button" className="feature-card log-feature" onClick={() => changeView("log")}>
+                <span className="feature-icon" aria-hidden="true">▤</span>
+                <span className="feature-copy"><small>03 · INSPECT REPLICATION</small><strong>Leader log</strong><span>Review entries, terms, and commit status.</span></span>
+                <span className="feature-arrow" aria-hidden="true">↗</span>
+              </button>
+
+              <button type="button" className="feature-card activity-feature" onClick={openActivity}>
+                <span className="feature-icon" aria-hidden="true">◷</span>
+                <span className="feature-copy"><small>04 · REVIEW RESPONSES</small><strong>Activity</strong><span>{history.length ? `${history.length} request${history.length === 1 ? "" : "s"} recorded this session.` : "See results and redirect paths here."}</span></span>
+                <span className="feature-arrow" aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </div>
+
           <div id="view-console" role="tabpanel" aria-labelledby="tab-console" hidden={activeView !== "console"}>
           <div className="top-grid">
             <section className="panel console-panel" id="console" aria-labelledby="console-title">
@@ -363,7 +401,7 @@ export function App() {
 
             <section className="panel activity-panel" id="activity" aria-labelledby="activity-title">
               <div className="panel-heading">
-                <div><span className="section-kicker">FEEDBACK</span><h2 id="activity-title">Activity</h2></div>
+                <div><span className="section-kicker">FEEDBACK</span><h2 id="activity-title" tabIndex={-1}>Activity</h2></div>
                 <span className="count-pill">{history.length}</span>
               </div>
               {latest ? <div className={`latest-result ${latest.status}`} aria-live="polite">
