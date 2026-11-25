@@ -103,11 +103,11 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
           aria-label="Known addresses and observed Leader hints">
           <defs>
             <pattern id={`topology-grid-${idPrefix}`} width="24" height="24" patternUnits="userSpaceOnUse">
-              <circle cx="1" cy="1" r="1" fill="#e3e6eb" />
+              <circle cx="1" cy="1" r="1" fill="#e6dfd4" />
             </pattern>
             <marker id={`topology-arrow-${idPrefix}`} viewBox="0 0 10 10" refX="8" refY="5"
               markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-              <path d="M 1 1 L 9 5 L 1 9 z" fill="#728198" />
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="#8b7355" />
             </marker>
           </defs>
           <rect width={canvasWidth} height={height} fill={`url(#topology-grid-${idPrefix})`} />
