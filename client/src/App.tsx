@@ -267,6 +267,14 @@ export function App() {
     label: name,
     detail: commandDescriptions[name],
   }));
+  const nodeOptions = [
+    {
+      value: "",
+      label: validNodes.length ? "Choose a node" : "No valid nodes",
+      detail: validNodes.length ? "Select the target node" : "Add or fix a node address below",
+    },
+    ...validNodes.map(({ id, url }) => ({ value: id, label: id, detail: url })),
+  ];
 
   const copyClientId = async () => {
     try {
@@ -353,20 +361,10 @@ export function App() {
         </div>
         <section id="inspector-inspector" role="tabpanel" hidden={rightPanel !== "inspector"} className="inspector-content">
           <div className="section-heading node-list-heading"><h2 id="nodes-title">Nodes</h2><span>{validNodes.length}</span></div>
-          <ul className="nodes inspector-node-list">
-            {nodes.map((node, index) => {
-              const valid = validNodes.includes(node);
-              return <li key={`${index}-${node.id}`}>
-                <label className={`node-option${valid && node.id === target?.id ? " selected" : ""}${valid ? "" : " invalid"}`}>
-                  <input type="radio" name="target" checked={valid && node.id === target?.id}
-                    disabled={!valid} onChange={() => setTargetId(node.id)} />
-                  <span className="node-indicator" aria-hidden="true" />
-                  <span className="node-details"><strong>{node.id || "Unnamed node"}</strong>
-                    <span className="mono">{node.url || "No URL"}</span></span>
-                </label>
-              </li>;
-            })}
-          </ul>
+          <div className="node-picker">
+            <CustomSelect label="Target node" value={target?.id ?? ""} options={nodeOptions}
+              disabled={validNodes.length === 0} onChange={(nodeId) => { if (nodeId) setTargetId(nodeId); }} />
+          </div>
           <div className="address-editor">
             <button type="button" className="address-toggle" aria-expanded={isAddressEditorOpen}
               aria-controls="address-editor-panel" onClick={() => setIsAddressEditorOpen((open) => !open)}>
