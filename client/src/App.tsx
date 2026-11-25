@@ -63,10 +63,60 @@ function formatHopOutcome(outcome: string) {
   return outcome.toLowerCase() === "unreachable" ? "Unreachable" : outcome;
 }
 
+function formatHopOutcomeText(outcome: string) {
+  const redirect = /^NOT_LEADER -> (.+)$/.exec(outcome);
+  if (redirect) return `Not Leader, redirected to ${redirect[1]}`;
+  return outcome.toLowerCase() === "unreachable" ? "Unreachable" : outcome;
+}
+
 function hopOutcomeTone(outcome: string) {
   if (outcome === "OK") return "success";
   if (outcome.startsWith("NOT_LEADER -> ")) return "redirect";
   return outcome.toLowerCase().includes("unreachable") ? "unreachable" : "error";
+}
+
+function AttemptSequence({ item }: { item: HistoryItem }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const lastHop = item.hops[item.hops.length - 1];
+
+  return <section className="attempts" aria-label="Request attempts">
+    <div className="attempts-heading">
+      <span className="attempts-title">Request attempts <span className="attempt-count">{item.hops.length}</span></span>
+      <button type="button" className="attempt-view-all" aria-expanded={isExpanded}
+        aria-controls={`attempt-details-${item.id}`} onClick={() => setIsExpanded((expanded) => !expanded)}>
+        {isExpanded ? "Hide details" : "View all"}
+        <ChevronIcon direction={isExpanded ? "up" : "down"} className="attempt-view-chevron" />
+      </button>
+    </div>
+    <ol className="attempt-progress" aria-label={`${item.hops.length} attempts in order`}
+      style={{ gridTemplateColumns: `repeat(${item.hops.length}, minmax(0, 1fr))` }}>
+      {item.hops.map((hop, index) => <li key={index}
+        className={`attempt-progress-step ${hopOutcomeTone(hop.outcome)}${index === item.hops.length - 1 ? " current" : ""}`}
+        aria-label={`Attempt ${index + 1}: ${hop.node.id}, ${formatHopOutcomeText(hop.outcome)}`}
+        title={`Attempt ${index + 1}: ${hop.node.id} · ${formatHopOutcomeText(hop.outcome)}`}>
+        <span className="attempt-marker">{index + 1}</span>
+        <span className="attempt-progress-node">{hop.node.id}</span>
+      </li>)}
+    </ol>
+    {!isExpanded && lastHop && <div className="attempt-last">
+      <span>Last attempt</span>
+      <strong className="mono">{lastHop.node.id}</strong>
+      <span className={`attempt-outcome ${hopOutcomeTone(lastHop.outcome)}`}>
+        <span className="attempt-status-dot" aria-hidden="true" />{formatHopOutcome(lastHop.outcome)}
+      </span>
+    </div>}
+    <div id={`attempt-details-${item.id}`} hidden={!isExpanded}>
+      {isExpanded && <ol className="attempt-list">
+        {item.hops.map((hop, index) => <li key={index} className="attempt-row">
+          <span className="attempt-number">{index + 1}</span>
+          <span className="attempt-node mono">{hop.node.id}</span>
+          <span className={`attempt-outcome ${hopOutcomeTone(hop.outcome)}`}>
+            <span className="attempt-status-dot" aria-hidden="true" />{formatHopOutcome(hop.outcome)}
+          </span>
+        </li>)}
+      </ol>}
+    </div>
+  </section>;
 }
 
 function describe(command: CommandName | "request_log", result: RedirectResult<ExecuteResponse | RequestLogResponse>) {
@@ -428,17 +478,7 @@ export function App() {
                 <time>{item.time}</time>
               </div>
               <div className={`result ${item.status}`}>{item.text}</div>
-              {item.hops.length > 0 && <section className="attempts" aria-label="Request attempts">
-                <div className="attempts-heading"><span>Request attempts</span><span className="attempt-count">{item.hops.length} total</span></div>
-                <ol className="attempt-list">{item.hops.map((hop, index) =>
-                  <li key={index} className="attempt-row">
-                    <span className="attempt-number">{index + 1}</span>
-                    <span className="attempt-node mono">{hop.node.id}</span>
-                    <span className={`attempt-outcome ${hopOutcomeTone(hop.outcome)}`}>
-                      <span className="attempt-status-dot" aria-hidden="true" />{formatHopOutcome(hop.outcome)}
-                    </span>
-                  </li>)}</ol>
-              </section>}
+              {item.hops.length > 0 && <AttemptSequence item={item} />}
             </li>)}</ol>}
       </div>}
     </footer>
