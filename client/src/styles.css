@@ -537,23 +537,18 @@ td.mono { font-size: 0.76rem; }
   display: flex;
   flex: 0 0 62px;
   align-items: center;
-  gap: 26px;
+  gap: 14px;
   min-width: 0;
   padding: 0 20px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-.header-brand { display: flex; flex: 0 0 244px; align-items: center; gap: 11px; min-width: 0; }
-.header-brand > strong { color: var(--text); font-size: 1rem; letter-spacing: -0.04em; }
-.header-brand > strong span { color: var(--muted); font-weight: 500; }
-.header-brand .brand-mark { width: 28px; height: 28px; border-radius: 7px; background: var(--accent); box-shadow: none; }
+.header-brand { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; min-width: 0; }
+.header-brand .brand-mark { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); box-shadow: none; }
 .header-brand .brand-mark i { width: 6px; height: 6px; border-radius: 2px; }
 .configuration-toggle { display: grid; place-items: center; width: 32px; min-height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); box-shadow: none; }
 .configuration-toggle:hover:not(:disabled) { background: var(--surface-soft); border-color: var(--border); }
-.header-context { display: grid; gap: 1px; min-width: 0; line-height: 1.3; }
-.header-context strong { font-size: 0.9rem; font-weight: 680; }
-.header-context span { color: var(--muted); font-size: 0.72rem; }
-.header-tools { display: flex; flex: 0 0 auto; flex-direction: row; align-items: center; gap: 14px; margin-left: auto; }
+.header-tools { display: flex; flex: 0 0 auto; flex-direction: row; align-items: center; justify-content: flex-end; gap: 12px; width: auto; margin-left: auto; }
 .target-context { color: var(--muted); font-size: 0.76rem; white-space: nowrap; }
 .target-context strong { margin-left: 4px; color: var(--text); font-weight: 700; }
 .raft-header .session-copy { min-height: 31px; border-color: var(--border); border-radius: 6px; box-shadow: none; }
@@ -783,11 +778,11 @@ td.mono { font-size: 0.76rem; }
 }
 @media (max-width: 800px) {
   .raft-app { height: auto; min-height: 100dvh; overflow: visible; }
-  .raft-header { flex-basis: auto; min-height: 58px; flex-wrap: wrap; gap: 10px; padding: 9px 13px; }
-  .header-brand { flex: 0 0 auto; }
-  .header-context { flex: 1 1 160px; }
-  .header-tools { gap: 8px; }
-  .header-tools .target-context { display: none; }
+  .raft-header { flex-basis: auto; min-height: 54px; flex-wrap: nowrap; gap: 8px; padding: 8px 13px; }
+  .header-brand { flex: 0 0 auto; gap: 4px; }
+  .header-tools { flex: 0 0 auto; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; width: auto; }
+  .target-context { font-size: 0.71rem; }
+  .raft-header .session-copy > span:first-child { display: inline; }
   .raft-layout { display: flex; flex-direction: column; flex: 0 0 auto; overflow: visible; }
   .config-panel, .inspector-panel { overflow: visible; }
   .config-panel { padding: 14px; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -810,10 +805,12 @@ td.mono { font-size: 0.76rem; }
   .trace-content .history-item { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px; }
 }
 @media (max-width: 520px) {
-  .header-context span { display: none; }
-  .header-context strong { font-size: 0.79rem; }
+  .raft-header { gap: 6px; padding: 8px 10px; }
+  .header-brand .brand-mark { width: 22px; height: 22px; }
+  .configuration-toggle { width: 28px; min-height: 30px; }
+  .header-tools { gap: 6px; }
+  .target-context { font-size: 0.67rem; }
   .raft-header .session-copy { gap: 5px; padding: 4px 6px; font-size: 0.67rem; }
-  .raft-header .session-copy > span:first-child { display: none; }
   .config-panel .console-panel .command-form, .membership-panel .membership-form { grid-template-columns: 1fr; }
   .config-panel .console-panel .send-button, .membership-panel .membership-browser,
   .membership-panel .membership-actions { grid-column: auto; }
@@ -829,6 +826,10 @@ td.mono { font-size: 0.76rem; }
   .membership-panel .membership-actions .muted { grid-column: auto; }
   .trace-tools { gap: 4px; }
   .trace-filters button, .trace-clear { padding: 4px 5px; font-size: 0.62rem; }
+}
+@media (max-width: 360px) {
+  .raft-header { flex-wrap: wrap; }
+  .header-tools { flex: 1 0 100%; justify-content: space-between; padding-left: 34px; }
 }
 @media (max-width: 420px) {
   .trace-header { gap: 5px; padding: 0 8px; }
@@ -864,9 +865,7 @@ td.mono { font-size: 0.76rem; }
 .raft-app strong, .raft-app b { font-weight: 550; }
 .raft-app button { font-weight: 500; letter-spacing: 0; }
 .raft-app button.primary, .raft-app .send-button { font-weight: 600; }
-.raft-app .header-brand > strong { font-weight: 600; letter-spacing: -0.02em; }
-.raft-app .header-brand > strong span { font-weight: 450; }
-.raft-app .header-context strong, .raft-app .target-context strong { font-weight: 550; }
+.raft-app .target-context strong { font-weight: 550; }
 .raft-app .section-heading h2, .raft-app .panel-heading h2, .raft-app .attempts-heading h3 {
   font-family: inherit;
   font-weight: 550;

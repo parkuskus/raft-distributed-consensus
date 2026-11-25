@@ -285,9 +285,7 @@ export function App() {
           <span aria-hidden="true">☰</span>
         </button>
         <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
-        <strong>raft<span>/studio</span></strong>
       </div>
-      <div className="header-context"><strong>Cluster topology</strong><span>{validNodes.length} node addresses · next request #{sessionState.nextSeq}</span></div>
       <div className="header-tools">
         <span className="target-context">Target <strong>{target?.id ?? "None"}</strong></span>
         <button type="button" className="session-copy" onClick={() => void copyClientId()}
