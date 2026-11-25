@@ -3,6 +3,7 @@ import type { NodeAddress } from "@raft/shared";
 import { isValidEndpoint } from "./lib/address-book";
 import { callWithRedirect, membershipCall, type Hop, type MembershipOperation, type NodeEndpoint } from "./lib/raft-client";
 import { membershipOutcome, parseMemberAddress, type MembershipOutcome } from "./lib/membership";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 type Attempt = {
   key: string; operation: MembershipOperation; address: NodeAddress; browserUrl: string;
@@ -23,6 +24,7 @@ export function MembershipPanel({ target, nodes, onResult, onAddedAddress }: Pro
   const [browserUrl, setBrowserUrl] = useState("http://127.0.0.1:7005");
   const [error, setError] = useState<string | null>(null);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
   const flights = useRef(new Set<string>());
   const parsed = parseMemberAddress(id, host, port);
   const working = (operation: MembershipOperation) => parsed.ok &&
@@ -60,7 +62,8 @@ export function MembershipPanel({ target, nodes, onResult, onAddedAddress }: Pro
   };
   const add = (event: FormEvent) => { event.preventDefault(); submit("add"); };
 
-  return <section className="panel membership-panel" id="membership" aria-labelledby="membership-title">
+  return <>
+    <section className="panel membership-panel" id="membership" aria-labelledby="membership-title">
     <div className="panel-heading"><div><h2 id="membership-title">Cluster membership</h2></div></div>
     <p className="section-description">Use the address each server advertises to its peers. Changes are committed in joint, then final configuration.</p>
     <form className="membership-form" onSubmit={add}>
@@ -76,7 +79,11 @@ export function MembershipPanel({ target, nodes, onResult, onAddedAddress }: Pro
       </label>
       <div className="row membership-actions">
         <button type="submit" className="primary" disabled={!target || working("add")}>Add member</button>
-        <button type="button" className="remove-button" disabled={!target || working("remove")} onClick={() => submit("remove")}>Remove member</button>
+        <button type="button" className="remove-button" disabled={!target || working("remove")} onClick={() => {
+          if (!parsed.ok) { setError(parsed.error); return; }
+          setError(null);
+          setConfirmRemoval(true);
+        }}>Remove member</button>
         <span className="muted small">Data requests stay available while a learner catches up.</span>
       </div>
     </form>
@@ -91,5 +98,11 @@ export function MembershipPanel({ target, nodes, onResult, onAddedAddress }: Pro
           <button type="button" disabled={!target} onClick={() => void run(attempt.operation, attempt.address, attempt.browserUrl)}>Retry same change</button>}
       </li>)}
     </ul>
-  </section>;
+    </section>
+    <ConfirmDialog open={confirmRemoval} title={`Remove ${id} from the cluster?`}
+      description={`This requests removal of ${id} at ${host}:${port} from the Raft membership. The change takes effect only after the cluster commits it.`}
+      confirmLabel="Remove member" tone="danger"
+      onConfirm={() => { setConfirmRemoval(false); submit("remove"); }}
+      onCancel={() => setConfirmRemoval(false)} />
+  </>;
 }

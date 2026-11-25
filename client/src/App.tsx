@@ -19,6 +19,8 @@ import {
 import { ClientSession, type PendingRequest } from "./lib/session";
 import { MembershipPanel } from "./MembershipPanel";
 import { TopologyPanel } from "./TopologyPanel";
+import { CustomSelect } from "./CustomSelect";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type { ProbeObservation, TopologySnapshot } from "./lib/topology";
 
 type HistoryItem = {
@@ -33,8 +35,17 @@ type LogView = { node: string; log: LogEntry[]; commitIndex: number; time: strin
 type HistoryFilter = "all" | "ok" | "attention";
 type LogFilter = "all" | "committed" | "pending";
 type RightPanel = "inspector" | "membership" | "log";
+type Confirmation = { kind: "remove-address"; index: number; nodeId: string } | { kind: "reset-addresses" };
 
 const examples = ['set("1", "A")', 'get("1")', 'request_log()'];
+const commandDescriptions: Record<CommandName, string> = {
+  ping: "Check the cluster response",
+  get: "Read a key",
+  set: "Write a value",
+  strln: "Measure a string",
+  del: "Delete a key",
+  append: "Add to a value",
+};
 
 const safeStorage = (kind: "local" | "session"): Storage | null => {
   try {
@@ -70,6 +81,8 @@ export function App() {
   const [rightPanel, setRightPanel] = useState<RightPanel>("inspector");
   const [isConfigurationCollapsed, setIsConfigurationCollapsed] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
+  const [isAddressEditorOpen, setIsAddressEditorOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [logView, setLogView] = useState<LogView | null>(null);
@@ -178,6 +191,11 @@ export function App() {
 
   const locked = busy || pending !== null || !target;
   const fields = COMMANDS[command];
+  const commandOptions = (Object.keys(COMMANDS) as CommandName[]).map((name) => ({
+    value: name,
+    label: name,
+    detail: commandDescriptions[name],
+  }));
 
   const copyClientId = async () => {
     try {
@@ -185,6 +203,16 @@ export function App() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch { setCopied(false); }
+  };
+
+  const confirmAddressAction = () => {
+    if (!confirmation) return;
+    if (confirmation.kind === "remove-address") {
+      updateNodes(nodes.filter((_, index) => index !== confirmation.index));
+    } else {
+      updateNodes(DEFAULT_NODES);
+    }
+    setConfirmation(null);
   };
 
   return <div className={`raft-app${isConfigurationCollapsed ? " configuration-collapsed" : ""}${isTraceOpen ? " trace-open" : ""}`}>
@@ -225,38 +253,42 @@ export function App() {
               </li>;
             })}
           </ul>
-          <details className="address-editor">
-            <summary>Manage addresses <span aria-hidden="true">⌄</span></summary>
-            <p className="muted small">Browser URLs for this client. Node IDs must be unique.</p>
-            <div className="address-list">
-              {nodes.map((node, index) => <div className="address-row" key={index}>
-                <label>ID<input value={node.id} aria-label={`Node ${index + 1} ID`}
-                  aria-invalid={node.id.trim() === "" || nodes.some((other, i) => i !== index && other.id === node.id)}
-                  onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, id: event.target.value } : item))} /></label>
-                <label>Browser URL<input value={node.url} aria-label={`Node ${index + 1} URL`}
-                  aria-invalid={!isValidEndpoint(node)}
-                  onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, url: event.target.value } : item))} /></label>
-                <button type="button" className="icon-button" aria-label={`Remove address ${node.id}`}
-                  disabled={nodes.length === 1} onClick={() => updateNodes(nodes.filter((_, i) => i !== index))}>×</button>
-              </div>)}
+          <div className="address-editor">
+            <button type="button" className="address-toggle" aria-expanded={isAddressEditorOpen}
+              aria-controls="address-editor-panel" onClick={() => setIsAddressEditorOpen((open) => !open)}>
+              Manage addresses <span className={isAddressEditorOpen ? "open" : ""} aria-hidden="true">⌄</span>
+            </button>
+            <div id="address-editor-panel" className="address-content" hidden={!isAddressEditorOpen}>
+              <p className="muted small">Browser URLs for this client. Node IDs must be unique.</p>
+              <div className="address-list">
+                {nodes.map((node, index) => <div className="address-row" key={index}>
+                  <label>ID<input value={node.id} aria-label={`Node ${index + 1} ID`}
+                    aria-invalid={node.id.trim() === "" || nodes.some((other, i) => i !== index && other.id === node.id)}
+                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, id: event.target.value } : item))} /></label>
+                  <label>Browser URL<input value={node.url} aria-label={`Node ${index + 1} URL`}
+                    aria-invalid={!isValidEndpoint(node)}
+                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, url: event.target.value } : item))} /></label>
+                  <button type="button" className="icon-button" aria-label={`Remove address ${node.id}`}
+                    disabled={nodes.length === 1} onClick={() => setConfirmation({ kind: "remove-address", index, nodeId: node.id })}>×</button>
+                </div>)}
+              </div>
+              <div className="row address-actions">
+                <button type="button" onClick={() => {
+                  let index = 1;
+                  while (nodes.some((node) => node.id === `node-${index}`)) index++;
+                  updateNodes([...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }]);
+                }}>+ Add address</button>
+                <button type="button" className="ghost" onClick={() => setConfirmation({ kind: "reset-addresses" })}>Reset</button>
+              </div>
             </div>
-            <div className="row address-actions">
-              <button type="button" onClick={() => {
-                let index = 1;
-                while (nodes.some((node) => node.id === `node-${index}`)) index++;
-                updateNodes([...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }]);
-              }}>+ Add address</button>
-              <button type="button" className="ghost" onClick={() => updateNodes(DEFAULT_NODES)}>Reset</button>
-            </div>
-          </details>
+          </div>
         </section>
 
         <section className="config-section console-panel" id="console" aria-labelledby="console-title">
           <div className="section-heading"><h2 id="console-title">Command</h2>{busy && <span className="busy-label" role="status"><span className="spinner" /> Waiting…</span>}</div>
           <form className="command-form" onSubmit={submitForm}>
-            <label><span>Command</span><select value={command} onChange={(event) => setCommand(event.target.value as CommandName)}>
-              {Object.keys(COMMANDS).map((name) => <option key={name} value={name}>{name}</option>)}
-            </select></label>
+            <CustomSelect label="Command" value={command} options={commandOptions}
+              onChange={(value) => setCommand(value as CommandName)} />
             <label><span>Key</span><input value={key} disabled={fields.length < 1} placeholder="e.g. my-key"
               onChange={(event) => setKey(event.target.value)} /></label>
             <label><span>Value</span><input value={value} disabled={fields.length < 2}
@@ -393,5 +425,14 @@ export function App() {
             </li>)}</ol>}
       </div>}
     </footer>
+
+    <ConfirmDialog open={confirmation !== null}
+      title={confirmation?.kind === "remove-address" ? "Remove saved address?" : "Reset saved addresses?"}
+      description={confirmation?.kind === "remove-address"
+        ? `The browser address for ${confirmation.nodeId || "this node"} will be removed from this client. Its Raft membership will not change.`
+        : "This replaces the browser address list with the default node addresses."}
+      confirmLabel={confirmation?.kind === "remove-address" ? "Remove address" : "Reset addresses"}
+      tone={confirmation?.kind === "remove-address" ? "danger" : "normal"}
+      onConfirm={confirmAddressAction} onCancel={() => setConfirmation(null)} />
   </div>;
 }
