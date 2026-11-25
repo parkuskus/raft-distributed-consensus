@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { executeCall, type NodeEndpoint } from "./lib/raft-client";
 import { classifyProbe, type ProbeObservation, type TopologySnapshot } from "./lib/topology";
 
@@ -14,6 +14,38 @@ const NODE_HEIGHT = 90;
 const COLUMNS = 3;
 const COLUMN_GAP = 310;
 const ROW_GAP = 156;
+const MIN_MAP_SCALE = 0.55;
+const MAX_MAP_SCALE = 3.25;
+const MAP_EDGE_MARGIN = 48;
+
+type MapView = { scale: number; x: number; y: number };
+type Point = { x: number; y: number };
+type PointerPosition = Point;
+type MapGesture =
+  | { kind: "pan"; pointerId: number; start: Point; origin: MapView }
+  | { kind: "pinch"; pointerIds: [number, number]; startDistance: number; startScale: number; anchor: Point }
+  | null;
+
+const INITIAL_MAP_VIEW: MapView = { scale: 1, x: 0, y: 0 };
+
+function constrainMapView(view: MapView, width: number, height: number): MapView {
+  const scale = Math.max(MIN_MAP_SCALE, Math.min(MAX_MAP_SCALE, view.scale));
+  const horizontalSpace = width * (1 - scale);
+  const verticalSpace = height * (1 - scale);
+  const minX = scale >= 1 ? horizontalSpace - MAP_EDGE_MARGIN : horizontalSpace / 2 - MAP_EDGE_MARGIN;
+  const maxX = scale >= 1 ? MAP_EDGE_MARGIN : horizontalSpace / 2 + MAP_EDGE_MARGIN;
+  const minY = scale >= 1 ? verticalSpace - MAP_EDGE_MARGIN : verticalSpace / 2 - MAP_EDGE_MARGIN;
+  const maxY = scale >= 1 ? MAP_EDGE_MARGIN : verticalSpace / 2 + MAP_EDGE_MARGIN;
+  return {
+    scale,
+    x: Math.max(minX, Math.min(maxX, view.x)),
+    y: Math.max(minY, Math.min(maxY, view.y)),
+  };
+}
+
+function distanceBetween(a: Point, b: Point) {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
 
 function position(index: number, count: number) {
   const row = Math.floor(index / COLUMNS);
@@ -41,11 +73,150 @@ const shorten = (value: string, max: number) =>
 export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props) {
   const [snapshot, setSnapshot] = useState<TopologySnapshot | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [mapView, setMapViewState] = useState(INITIAL_MAP_VIEW);
+  const [isPanning, setIsPanning] = useState(false);
   const inFlight = useRef(false);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const mapViewRef = useRef(mapView);
+  const pointers = useRef(new Map<number, PointerPosition>());
+  const gesture = useRef<MapGesture>(null);
   const addresses = JSON.stringify(nodes.map(({ id, url }) => [id, url]));
   const current = snapshot?.addresses === addresses ? snapshot : null;
   const canvasWidth = 960;
   const height = Math.ceil(nodes.length / COLUMNS) * ROW_GAP + 22;
+
+  const updateMapView = (next: MapView) => {
+    const constrained = constrainMapView(next, canvasWidth, height);
+    mapViewRef.current = constrained;
+    setMapViewState(constrained);
+  };
+
+  const pointInMap = (clientX: number, clientY: number): Point => {
+    const svg = svgRef.current;
+    const matrix = svg?.getScreenCTM();
+    if (!svg || !matrix) return { x: canvasWidth / 2, y: height / 2 };
+    const point = svg.createSVGPoint();
+    point.x = clientX;
+    point.y = clientY;
+    const local = point.matrixTransform(matrix.inverse());
+    return { x: local.x, y: local.y };
+  };
+
+  const zoomAt = (point: Point, factor: number) => {
+    const currentView = mapViewRef.current;
+    const scale = Math.max(MIN_MAP_SCALE, Math.min(MAX_MAP_SCALE, currentView.scale * factor));
+    const ratio = scale / currentView.scale;
+    updateMapView({
+      scale,
+      x: point.x - (point.x - currentView.x) * ratio,
+      y: point.y - (point.y - currentView.y) * ratio,
+    });
+  };
+
+  const zoomAroundCenter = (factor: number) => zoomAt({ x: canvasWidth / 2, y: height / 2 }, factor);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest(".topology-node, .topology-viewport-controls")) return;
+
+    const viewport = event.currentTarget;
+    const point = pointInMap(event.clientX, event.clientY);
+    pointers.current.set(event.pointerId, point);
+    viewport.setPointerCapture(event.pointerId);
+    event.preventDefault();
+
+    const active = [...pointers.current.entries()];
+    if (active.length >= 2) {
+      const [first, second] = active;
+      const midpoint = { x: (first[1].x + second[1].x) / 2, y: (first[1].y + second[1].y) / 2 };
+      const currentView = mapViewRef.current;
+      gesture.current = {
+        kind: "pinch",
+        pointerIds: [first[0], second[0]],
+        startDistance: Math.max(1, distanceBetween(first[1], second[1])),
+        startScale: currentView.scale,
+        anchor: {
+          x: (midpoint.x - currentView.x) / currentView.scale,
+          y: (midpoint.y - currentView.y) / currentView.scale,
+        },
+      };
+      setIsPanning(false);
+      return;
+    }
+
+    gesture.current = { kind: "pan", pointerId: event.pointerId, start: point, origin: mapViewRef.current };
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(event.pointerId)) return;
+    const point = pointInMap(event.clientX, event.clientY);
+    pointers.current.set(event.pointerId, point);
+
+    const activeGesture = gesture.current;
+    if (activeGesture?.kind === "pan" && activeGesture.pointerId === event.pointerId) {
+      if (distanceBetween(activeGesture.start, point) > 1) setIsPanning(true);
+      updateMapView({
+        ...activeGesture.origin,
+        x: activeGesture.origin.x + point.x - activeGesture.start.x,
+        y: activeGesture.origin.y + point.y - activeGesture.start.y,
+      });
+      return;
+    }
+
+    if (activeGesture?.kind === "pinch") {
+      const first = pointers.current.get(activeGesture.pointerIds[0]);
+      const second = pointers.current.get(activeGesture.pointerIds[1]);
+      if (!first || !second) return;
+      const midpoint = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+      const scale = activeGesture.startScale * distanceBetween(first, second) / activeGesture.startDistance;
+      setIsPanning(true);
+      updateMapView({ scale, x: midpoint.x - activeGesture.anchor.x * scale, y: midpoint.y - activeGesture.anchor.y * scale });
+    }
+  };
+
+  const handlePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    const viewport = event.currentTarget;
+    pointers.current.delete(event.pointerId);
+    if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+
+    const activeGesture = gesture.current;
+    const endedGesture = activeGesture?.kind === "pinch"
+      ? activeGesture.pointerIds.includes(event.pointerId)
+      : activeGesture?.kind === "pan" && activeGesture.pointerId === event.pointerId;
+    if (!endedGesture) return;
+
+    const remaining = [...pointers.current.entries()][0];
+    if (remaining) {
+      gesture.current = {
+        kind: "pan",
+        pointerId: remaining[0],
+        start: { x: remaining[1].x, y: remaining[1].y },
+        origin: mapViewRef.current,
+      };
+    } else {
+      gesture.current = null;
+    }
+    setIsPanning(false);
+  };
+
+  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest(".topology-viewport-controls")) return;
+    event.preventDefault();
+    const delta = event.deltaMode === 1 ? event.deltaY * 16
+      : event.deltaMode === 2 ? event.deltaY * event.currentTarget.clientHeight : event.deltaY;
+    zoomAt(pointInMap(event.clientX, event.clientY), Math.exp(-delta * 0.0015));
+  };
+
+  useEffect(() => {
+    mapViewRef.current = INITIAL_MAP_VIEW;
+    setMapViewState(INITIAL_MAP_VIEW);
+    pointers.current.clear();
+    gesture.current = null;
+    setIsPanning(false);
+  // Reset the viewport when the set or order of nodes changes.
+  }, [addresses]);
 
   const scan = async () => {
     if (inFlight.current || nodes.length === 0) return;
@@ -74,7 +245,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
 
   return <section className="topology-panel" id="topology" aria-labelledby="topology-title">
     <div className="panel-heading">
-      <div><h2 id="topology-title">Cluster topology</h2><p>Click a node to set it as the request target.</p></div>
+      <div><h2 id="topology-title">Cluster topology</h2><p>Click a node to target it · Drag to move · Scroll or pinch to zoom.</p></div>
       <div className="topology-actions">
         {current && <span className="topology-time" role="status">Checked {current.checkedAt}</span>}
         <button type="button" className="primary" disabled={scanning || nodes.length === 0}
@@ -82,8 +253,21 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
       </div>
     </div>
     {nodes.length === 0 ? <p className="topology-empty">Add a valid node address to draw the map.</p> : <>
-      <div className="topology-scroll" tabIndex={0} aria-label="Scroll node map horizontally if needed">
-        <svg className="topology-canvas" viewBox={`0 0 ${canvasWidth} ${height}`} role="group"
+      <div className={`topology-scroll${isPanning ? " is-panning" : ""}`} role="region" tabIndex={0}
+        aria-label="Cluster map. Drag empty space to move. Scroll or pinch to zoom."
+        onWheel={handleWheel} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd} onPointerCancel={handlePointerEnd}>
+        <div className="topology-viewport-controls" role="group" aria-label="Map navigation">
+          <button type="button" aria-label="Zoom out" title="Zoom out" disabled={mapView.scale <= MIN_MAP_SCALE}
+            onClick={() => zoomAroundCenter(1 / 1.2)}>−</button>
+          <output className="topology-zoom-level" aria-label="Zoom level">{Math.round(mapView.scale * 100)}%</output>
+          <button type="button" aria-label="Zoom in" title="Zoom in" disabled={mapView.scale >= MAX_MAP_SCALE}
+            onClick={() => zoomAroundCenter(1.2)}>+</button>
+          <span className="topology-control-divider" aria-hidden="true" />
+          <button type="button" className="topology-fit" aria-label="Fit all nodes" title="Fit all nodes"
+            onClick={() => updateMapView(INITIAL_MAP_VIEW)}>Fit</button>
+        </div>
+        <svg ref={svgRef} className="topology-canvas" viewBox={`0 0 ${canvasWidth} ${height}`} role="group"
           aria-label="Known addresses and observed Leader hints">
           <defs>
             <pattern id={`topology-grid-${idPrefix}`} width="24" height="24" patternUnits="userSpaceOnUse">
@@ -94,40 +278,42 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
               <path d="M 1 1 L 9 5 L 1 9 z" fill="#8b7355" />
             </marker>
           </defs>
-          <rect width={canvasWidth} height={height} fill={`url(#topology-grid-${idPrefix})`} />
-          {links.map(({ from, to }) => <line key={`${from}-${to}`} className="topology-link"
-            {...lineBetween(position(from, nodes.length), position(to, nodes.length))}
-            markerEnd={`url(#topology-arrow-${idPrefix})`} />)}
-          {nodes.map((node, index) => {
-            const observation = current?.observations[index];
-            const selected = selectedId === node.id;
-            const point = position(index, nodes.length);
-            return <g key={`${index}-${node.id}`} className={`topology-node ${observation?.kind ?? "unchecked"}${selected ? " selected" : ""}`}
-              transform={`translate(${point.x} ${point.y})`} role="button" tabIndex={0}
-              aria-pressed={selected} aria-label={`Select ${node.id} at ${node.url} as target. ${observation?.detail ?? "Not checked"}`}
-              onClick={() => onSelect(node.id)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelect(node.id);
-                }
-              }}>
-              <title>{node.id}</title>
-              <circle className="topology-node-ring" cx="0" cy="0" r="45" />
-              <g className="topology-node-server" aria-hidden="true">
-                <rect className="topology-node-server-row" x="-23" y="-22" width="46" height="12" rx="4" />
-                <rect className="topology-node-server-row" x="-23" y="-5" width="46" height="12" rx="4" />
-                <rect className="topology-node-server-row" x="-23" y="12" width="46" height="12" rx="4" />
-                <circle className="topology-node-server-port" cx="-14" cy="-16" r="2" />
-                <circle className="topology-node-server-port" cx="-14" cy="1" r="2" />
-                <circle className="topology-node-server-port" cx="-14" cy="18" r="2" />
-                <path className="topology-node-server-line" d="M-7 -16 H15 M-7 1 H15 M-7 18 H15" />
-              </g>
-              {observation?.kind === "leader" && <path className="topology-leader-crown"
-                d="M-15 -45 -11 -53 -4 -46 0 -55 5 -46 12 -52 15 -45 12 -37 H-12Z" aria-hidden="true" />}
-              <text className="topology-node-name" x="0" y="64" textAnchor="middle">{shorten(node.id, 16)}</text>
-            </g>;
-          })}
+          <g transform={`translate(${mapView.x} ${mapView.y}) scale(${mapView.scale})`}>
+            <rect width={canvasWidth} height={height} fill={`url(#topology-grid-${idPrefix})`} />
+            {links.map(({ from, to }) => <line key={`${from}-${to}`} className="topology-link"
+              {...lineBetween(position(from, nodes.length), position(to, nodes.length))}
+              markerEnd={`url(#topology-arrow-${idPrefix})`} />)}
+            {nodes.map((node, index) => {
+              const observation = current?.observations[index];
+              const selected = selectedId === node.id;
+              const point = position(index, nodes.length);
+              return <g key={`${index}-${node.id}`} className={`topology-node ${observation?.kind ?? "unchecked"}${selected ? " selected" : ""}`}
+                transform={`translate(${point.x} ${point.y})`} role="button" tabIndex={0}
+                aria-pressed={selected} aria-label={`Select ${node.id} at ${node.url} as target. ${observation?.detail ?? "Not checked"}`}
+                onClick={() => onSelect(node.id)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelect(node.id);
+                  }
+                }}>
+                <title>{node.id}</title>
+                <circle className="topology-node-ring" cx="0" cy="0" r="45" />
+                <g className="topology-node-server" aria-hidden="true">
+                  <rect className="topology-node-server-row" x="-23" y="-22" width="46" height="12" rx="4" />
+                  <rect className="topology-node-server-row" x="-23" y="-5" width="46" height="12" rx="4" />
+                  <rect className="topology-node-server-row" x="-23" y="12" width="46" height="12" rx="4" />
+                  <circle className="topology-node-server-port" cx="-14" cy="-16" r="2" />
+                  <circle className="topology-node-server-port" cx="-14" cy="1" r="2" />
+                  <circle className="topology-node-server-port" cx="-14" cy="18" r="2" />
+                  <path className="topology-node-server-line" d="M-7 -16 H15 M-7 1 H15 M-7 18 H15" />
+                </g>
+                {observation?.kind === "leader" && <path className="topology-leader-crown"
+                  d="M-15 -45 -11 -53 -4 -46 0 -55 5 -46 12 -52 15 -45 12 -37 H-12Z" aria-hidden="true" />}
+                <text className="topology-node-name" x="0" y="64" textAnchor="middle">{shorten(node.id, 16)}</text>
+              </g>;
+            })}
+          </g>
         </svg>
       </div>
       <div className="topology-legend">
