@@ -34,7 +34,7 @@ type LogFilter = "all" | "committed" | "pending";
 type View = "overview" | "console" | "map" | "membership" | "log";
 
 const views: { id: View; label: string; icon: string; title: string; description: string }[] = [
-  { id: "overview", label: "Overview", icon: "⌖", title: "Cluster overview", description: "See the cluster in the middle and open a workspace feature around it." },
+  { id: "overview", label: "Overview", icon: "⌖", title: "Cluster overview", description: "Monitor the cluster and open a feature from the surrounding shortcuts." },
   { id: "console", label: "Console", icon: "⌘", title: "Command center", description: "Send a command and follow the response from the cluster." },
   { id: "map", label: "Node map", icon: "◌", title: "Node map", description: "Check browser addresses and inspect the Leader hints they return." },
   { id: "membership", label: "Membership", icon: "✣", title: "Membership", description: "Add or remove Raft members through the current Leader." },
@@ -211,11 +211,11 @@ export function App() {
   const currentView = views.find((view) => view.id === activeView)!;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${activeView === "overview" ? " overview-active" : ""}`}>
       <aside className="sidebar">
         <div className="rail-brand-block">
-          <button type="button" className="brand" onClick={() => changeView("console")}
-            aria-label="Raft studio, open Console">
+          <button type="button" className="brand" onClick={() => changeView("overview")}
+            aria-label="Raft studio, open Overview">
             <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
             <span>raft<span className="brand-light">/studio</span></span>
           </button>
