@@ -17,6 +17,7 @@ const raft = new RaftNode({
 const server = createHttpServer({
   admitLearner: (request) => raft.handleAdmitLearner(request),
   appendEntries: (request) => raft.handleAppendEntries(request),
+  installSnapshot: (request) => raft.handleInstallSnapshot(request),
   requestVote: (request) => raft.handleRequestVote(request),
   execute: (request) => raft.execute(request),
   requestLog: () => raft.requestLog(),

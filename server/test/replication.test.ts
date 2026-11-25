@@ -58,3 +58,13 @@ test("commitIndex never commits an older-term entry by counting replicas", () =>
   assert.equal(nextCommitIndex(log(1, 1, 2), 0, 2, voters, everyone), 0);
   assert.equal(nextCommitIndex(log(1, 1, 2), 0, 2, voters, () => 3), 3);
 });
+
+test("compacted prefix uses absolute indexes for match, merge, and quorum commit", () => {
+  const suffix: LogEntry[] = [{ index: 6, term: 3, type: "noop" }, { index: 7, term: 4, type: "noop" }];
+  assert.deepEqual(checkPrevLog(suffix, 5, 5, 2, 5, 2), { ok: true });
+  assert.deepEqual(checkPrevLog(suffix, 5, 4, 2, 5, 2), { ok: false, hint: 5 });
+  assert.deepEqual(checkPrevLog(suffix, 5, 7, 3, 5, 2), { ok: false, hint: 6 });
+  assert.deepEqual(mergeEntries(suffix, [{ index: 7, term: 5, type: "noop" }], 5),
+    [suffix[0], { index: 7, term: 5, type: "noop" }]);
+  assert.equal(nextCommitIndex(suffix, 5, 4, ["a", "b", "c"], (id) => id === "c" ? 5 : 7, undefined, 5), 7);
+});

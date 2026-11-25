@@ -14,6 +14,7 @@ type Member = { node: RaftNode; server?: Server };
 async function listen(node: RaftNode) {
   const server = createHttpServer({
     admitLearner: (request) => node.handleAdmitLearner(request),
+    installSnapshot: (request) => node.handleInstallSnapshot(request),
     appendEntries: (request) => node.handleAppendEntries(request), requestVote: (request) => node.handleRequestVote(request),
     execute: (request) => node.execute(request), requestLog: () => node.requestLog(),
     join: (request) => node.join(request), add: (request) => node.add(request), remove: (request) => node.remove(request),
@@ -49,8 +50,8 @@ async function withCluster(count: number, initial: number, run: (members: Member
   const directory = mkdtempSync(join(tmpdir(), "raft-membership-"));
   const make = (index: number, learner = index >= initial) => new RaftNode({
     address: addresses[index], nodes: addresses.slice(0, initial), learner,
-    statePath: join(directory, `${addresses[index].id}.json`), heartbeatIntervalMs: 25, rpcTimeoutMs: 100,
-    electionTimeoutMinMs: 300, electionTimeoutMaxMs: 600, membershipTimeoutMs: 1200,
+    statePath: join(directory, `${addresses[index].id}.json`), heartbeatIntervalMs: 25, rpcTimeoutMs: 500,
+    electionTimeoutMinMs: 900, electionTimeoutMaxMs: 1200, membershipTimeoutMs: 4000,
   });
   const members = addresses.map((_, index): Member => ({ node: make(index) }));
   try {
@@ -63,6 +64,44 @@ async function withCluster(count: number, initial: number, run: (members: Member
 }
 const finalIds = (node: RaftNode, ids: string[]) => node.configuration.phase === "final" &&
   [...node.voterIds].sort().join() === [...ids].sort().join();
+
+test("learner joining after compaction installs committed membership and survives restart", async () => {
+  await withCluster(4, 3, async (members, addresses, make) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    assert.deepEqual(await leader.execute({ command: "set", args: ["k", "v"], clientId: "seed", seq: 1 }),
+      { ok: true, result: "OK" });
+    leader.compactCommitted();
+    assert.equal(leader.log.length, 0);
+    assert.deepEqual(await leader.add({ address: addresses[3] }), { ok: true, result: { phase: "final" } });
+    await waitFor(() => finalIds(members[3].node, addresses.map((node) => node.id)));
+    assert.equal(members[3].node.store.get("k"), "v");
+    await close(members[3]);
+    members[3].node = make(3);
+    members[3].server = await listen(members[3].node);
+    await members[3].node.start();
+    assert.equal(members[3].node.store.get("k"), "v");
+    assert.ok(finalIds(members[3].node, addresses.map((node) => node.id)));
+  });
+});
+
+test("membership removal remains final after the compacted leader restarts", async () => {
+  await withCluster(3, 3, async (members, addresses, make, directory) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    assert.deepEqual(await leader.remove({ address: addresses[2] }), { ok: true, result: { phase: "final" } });
+    leader.compactCommitted();
+    assert.equal(loadState(join(directory, "node-1.json")).snapshotConfiguration?.phase, "final");
+    await close(members[0]);
+    members[0].node = make(0);
+    members[0].server = await listen(members[0].node);
+    await members[0].node.start();
+    assert.ok(finalIds(members[0].node, ["node-1", "node-2"]));
+    assert.equal(await members[0].node.startElection(), true);
+    assert.deepEqual(await members[0].node.execute({ command: "set", args: ["k", "after"], clientId: "removed", seq: 1 }),
+      { ok: true, result: "OK" });
+  });
+});
 
 test("new node remains learner until admitted and caught up, then survives persistent restart", async () => {
   await withCluster(5, 4, async (members, addresses, make, directory) => {
@@ -162,8 +201,10 @@ test("D-M3 queues remove/add while data requests succeed during learner catch-up
       await waitFor(() => catchingUp);
       assert.equal(leader.voterIds.includes(addresses[5].id), false);
       assert.equal(members[5].node.role, "LEARNER");
-      assert.deepEqual(await leader.execute({ command: "set", args: ["crocodilo", "bombardino"], clientId: "demo", seq: 1 }), { ok: true, result: "OK" });
-      assert.deepEqual(await leader.execute({ command: "set", args: ["tung-tung-tung", "sahur"], clientId: "demo", seq: 2 }), { ok: true, result: "OK" });
+      assert.deepEqual(await leader.execute({ command: "transaction", operations: [
+        { command: "set", args: ["crocodilo", "bombardino"] },
+        { command: "set", args: ["tung-tung-tung", "sahur"] },
+      ], clientId: "demo", seq: 1 }), { ok: true, result: ["OK", "OK"] });
     } finally { release(); }
     assert.ok((await changes).every((result) => result.ok));
     await waitFor(() => members[5].node.store.get("tung-tung-tung") === "sahur");

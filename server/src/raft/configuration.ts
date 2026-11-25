@@ -24,8 +24,9 @@ export function configurationHasQuorum(acknowledged: Iterable<string>, configura
 }
 
 // Joint rules apply on receipt; the team keeps them until the final entry is committed.
-export function configurationFromLog(initialNodes: NodeAddress[], log: readonly LogEntry[], commitIndex: number): ClusterConfiguration {
-  let configuration: ClusterConfiguration = { phase: "final", voters: initialNodes };
+export function configurationFromLog(initialNodes: NodeAddress[], log: readonly LogEntry[], commitIndex: number,
+  starting?: ClusterConfiguration): ClusterConfiguration {
+  let configuration: ClusterConfiguration = starting ?? { phase: "final", voters: initialNodes };
   for (const entry of log) {
     if (entry.type !== "config" || !entry.config) continue;
     if (entry.config.phase === "joint" || entry.index <= commitIndex) configuration = entry.config;
@@ -33,8 +34,9 @@ export function configurationFromLog(initialNodes: NodeAddress[], log: readonly 
   return configuration;
 }
 
-export function validConfigurationHistory(initialNodes: NodeAddress[], log: readonly LogEntry[], commitIndex: number): boolean {
-  let previous: ClusterConfiguration = { phase: "final", voters: initialNodes };
+export function validConfigurationHistory(initialNodes: NodeAddress[], log: readonly LogEntry[], commitIndex: number,
+  starting?: ClusterConfiguration): boolean {
+  let previous: ClusterConfiguration = starting ?? { phase: "final", voters: initialNodes };
   let finalIndex = 0;
   for (const entry of log) {
     if (entry.type !== "config") continue;

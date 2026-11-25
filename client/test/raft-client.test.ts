@@ -184,3 +184,29 @@ test("separate sessions get distinct client ids", () => {
   assert.notEqual(new ClientSession(memoryStorage(), makeId).state.clientId,
     new ClientSession(memoryStorage(), makeId).state.clientId);
 });
+
+test("pending transaction survives reload, NO_QUORUM, and redirect with identical payload", async (context) => {
+  const storage = memoryStorage();
+  const session = new ClientSession(storage, () => "tx-client");
+  const operations = [{ command: "set" as const, args: ["k", ""] as [string, string] },
+    { command: "append" as const, args: ["k", "x"] as [string, string] }];
+  const pending = session.beginTransaction(operations);
+  const sent: unknown[] = [];
+  context.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json(sent.length === 1 ? { ok: false, error: "NO_QUORUM" } :
+      sent.length === 2 ? { ok: false, error: "NOT_LEADER", leader: leaderHint("node-2") } :
+        { ok: true, result: ["OK", "OK"] });
+  });
+  const send = (current: ClientSession) =>
+    callWithRedirect(book[0], book, executeCall({ clientId: current.state.clientId, ...current.state.pending! }), noSleep);
+  const uncertain = await send(session);
+  session.complete(pending.seq, uncertain);
+  const reloaded = new ClientSession(storage, () => "new");
+  assert.deepEqual(reloaded.state.pending, pending);
+  assert.throws(() => reloaded.begin("get", ["k"]), /unresolved/);
+  const successful = await send(reloaded);
+  reloaded.complete(pending.seq, successful);
+  assert.equal(reloaded.state.nextSeq, 2);
+  assert.deepEqual(sent, Array.from({ length: 3 }, () => ({ clientId: "tx-client", ...pending })));
+});
