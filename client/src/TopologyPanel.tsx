@@ -38,18 +38,16 @@ function distanceBetween(a: Point, b: Point) {
 }
 
 function fitMapToNodes(positions: Point[], width: number, height: number): MapView {
-  const outsideDefaultFrame = positions.some((point) =>
-    point.x < 76 || point.x > width - 76 || point.y < 60 || point.y > height - 80);
-  if (!outsideDefaultFrame) return INITIAL_MAP_VIEW;
+  if (positions.length === 0) return INITIAL_MAP_VIEW;
 
-  const padding = 16;
-  const minX = Math.min(...positions.map(({ x }) => x - 76)) - padding;
-  const maxX = Math.max(...positions.map(({ x }) => x + 76)) + padding;
-  const minY = Math.min(...positions.map(({ y }) => y - 60)) - padding;
-  const maxY = Math.max(...positions.map(({ y }) => y + 80)) + padding;
+  const padding = 20;
+  const minX = Math.min(...positions.map(({ x }) => x)) - 76;
+  const maxX = Math.max(...positions.map(({ x }) => x)) + 76;
+  const minY = Math.min(...positions.map(({ y }) => y)) - 60;
+  const maxY = Math.max(...positions.map(({ y }) => y)) + 82;
   const boundsWidth = maxX - minX;
   const boundsHeight = maxY - minY;
-  const scale = Math.min(1, (width - padding * 2) / boundsWidth, (height - padding * 2) / boundsHeight);
+  const scale = Math.min(MAX_MAP_SCALE, (width - padding * 2) / boundsWidth, (height - padding * 2) / boundsHeight);
   return {
     scale,
     x: (width - boundsWidth * scale) / 2 - minX * scale,
