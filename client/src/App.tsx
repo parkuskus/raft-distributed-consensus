@@ -321,41 +321,50 @@ export function App() {
     </header>
 
     <main className="raft-layout">
-      <aside id="config-panel" className="config-panel" aria-label="Command controls">
-        <section className="config-section console-panel" id="console" aria-labelledby="console-title">
-          <div className="section-heading"><h2 id="console-title">Command</h2>{busy && <span className="busy-label" role="status"><span className="spinner" /> Waiting…</span>}</div>
-          <form className="command-form" onSubmit={submitForm}>
-            <CustomSelect label="Command" value={command} options={commandOptions}
-              onChange={(value) => setCommand(value as CommandName)} />
-            <label><span>Key</span><input value={key} disabled={fields.length < 1} placeholder="e.g. my-key"
-              onChange={(event) => setKey(event.target.value)} /></label>
-            <label><span>Value</span><input value={value} disabled={fields.length < 2}
-              placeholder={fields.length < 2 ? "Not used" : "Can be empty"}
-              onChange={(event) => setValue(event.target.value)} /></label>
-            <button type="submit" className="primary send-button" disabled={locked}>Send command</button>
-          </form>
-          <div className="console-divider"><span>Command line</span></div>
-          <form className="line-command" onSubmit={submitLine}>
-            <div className="line-form">
-              <span className="prompt-symbol" aria-hidden="true">$</span>
-              <input ref={lineInput} value={line} placeholder='set("key", "value") or request_log()'
-                aria-label="Command line" aria-invalid={lineError !== null}
-                aria-describedby={lineError ? "line-error" : undefined}
-                onChange={(event) => { setLine(event.target.value); if (lineError) setLineError(null); }} />
-            </div>
-            <div className="line-actions">
-              <CustomSelect label="Template" value={line} options={commandTemplates}
-                onChange={(template) => { setLine(template); setLineError(null); }} />
-              <button type="submit" className="primary line-run" disabled={busy || !target}>Run</button>
-            </div>
-          </form>
-          {lineError && <p className="error small" id="line-error" role="alert">{lineError}</p>}
-          {pending && !busy && <div className="pending" role="status">
-            <div><strong>Request #{pending.seq} needs retry</strong><p className="mono">{formatCommand(pending.command, pending.args)}</p>
-              <p>Resend this same request before another data command.</p></div>
-            <button type="button" className="primary" disabled={!target} onClick={() => void send(pending)}>Retry</button>
-          </div>}
-        </section>
+      <aside id="config-panel" className={`config-panel${isConfigurationCollapsed ? " is-collapsed" : ""}`} aria-label="Command controls">
+        <button type="button" className="sidebar-edge-toggle sidebar-edge-toggle-left"
+          aria-label={isConfigurationCollapsed ? "Show left sidebar" : "Hide left sidebar"}
+          title={isConfigurationCollapsed ? "Show left sidebar" : "Hide left sidebar"}
+          aria-expanded={!isConfigurationCollapsed} aria-controls="config-panel-scroll"
+          onClick={() => setIsConfigurationCollapsed((collapsed) => !collapsed)}>
+          <ChevronIcon direction={isConfigurationCollapsed ? "right" : "left"} />
+        </button>
+        <div id="config-panel-scroll" className="config-panel-scroll">
+          <section className="config-section console-panel" id="console" aria-labelledby="console-title">
+            <div className="section-heading"><h2 id="console-title">Command</h2>{busy && <span className="busy-label" role="status"><span className="spinner" /> Waiting…</span>}</div>
+            <form className="command-form" onSubmit={submitForm}>
+              <CustomSelect label="Command" value={command} options={commandOptions}
+                onChange={(value) => setCommand(value as CommandName)} />
+              <label><span>Key</span><input value={key} disabled={fields.length < 1} placeholder="e.g. my-key"
+                onChange={(event) => setKey(event.target.value)} /></label>
+              <label><span>Value</span><input value={value} disabled={fields.length < 2}
+                placeholder={fields.length < 2 ? "Not used" : "Can be empty"}
+                onChange={(event) => setValue(event.target.value)} /></label>
+              <button type="submit" className="primary send-button" disabled={locked}>Send command</button>
+            </form>
+            <div className="console-divider"><span>Command line</span></div>
+            <form className="line-command" onSubmit={submitLine}>
+              <div className="line-form">
+                <span className="prompt-symbol" aria-hidden="true">$</span>
+                <input ref={lineInput} value={line} placeholder='set("key", "value") or request_log()'
+                  aria-label="Command line" aria-invalid={lineError !== null}
+                  aria-describedby={lineError ? "line-error" : undefined}
+                  onChange={(event) => { setLine(event.target.value); if (lineError) setLineError(null); }} />
+              </div>
+              <div className="line-actions">
+                <CustomSelect label="Template" value={line} options={commandTemplates}
+                  onChange={(template) => { setLine(template); setLineError(null); }} />
+                <button type="submit" className="primary line-run" disabled={busy || !target}>Run</button>
+              </div>
+            </form>
+            {lineError && <p className="error small" id="line-error" role="alert">{lineError}</p>}
+            {pending && !busy && <div className="pending" role="status">
+              <div><strong>Request #{pending.seq} needs retry</strong><p className="mono">{formatCommand(pending.command, pending.args)}</p>
+                <p>Resend this same request before another data command.</p></div>
+              <button type="button" className="primary" disabled={!target} onClick={() => void send(pending)}>Retry</button>
+            </div>}
+          </section>
+        </div>
       </aside>
 
       <section className="topology-stage" aria-label="Cluster visualization">
@@ -363,134 +372,123 @@ export function App() {
       </section>
 
       <aside id="inspector-panel" className={`inspector-panel${isInspectorCollapsed ? " is-collapsed" : ""}`} aria-label="Node inspector">
-        <div className="sidebar-visibility-controls" role="group" aria-label="Sidebar visibility">
-          <button type="button" className="sidebar-visibility-control"
-            aria-label={isConfigurationCollapsed ? "Show left sidebar" : "Hide left sidebar"}
-            title={isConfigurationCollapsed ? "Show left sidebar" : "Hide left sidebar"}
-            aria-expanded={!isConfigurationCollapsed} aria-controls="config-panel"
-            onClick={() => setIsConfigurationCollapsed((collapsed) => !collapsed)}>
-            <ChevronIcon direction={isConfigurationCollapsed ? "right" : "left"} />
-            <span>Left</span>
-          </button>
-          <button type="button" className="sidebar-visibility-control"
-            aria-label={isInspectorCollapsed ? "Show right sidebar" : "Hide right sidebar"}
-            title={isInspectorCollapsed ? "Show right sidebar" : "Hide right sidebar"}
-            aria-expanded={!isInspectorCollapsed} aria-controls="inspector-panel"
-            onClick={() => setIsInspectorCollapsed((collapsed) => !collapsed)}>
-            <ChevronIcon direction={isInspectorCollapsed ? "left" : "right"} />
-            <span>Right</span>
-          </button>
-        </div>
-        {!isInspectorCollapsed && <>
-        <div className="inspector-tabs" role="tablist" aria-label="Inspector views">
-          {([ ["inspector", "Node"], ["membership", "Membership"], ["log", "Log"] ] as const).map(([id, label]) =>
-            <button type="button" role="tab" key={id} aria-selected={rightPanel === id}
-              aria-controls={`inspector-${id}`} onClick={() => setRightPanel(id)}>{label}</button>)}
-        </div>
-        <section id="inspector-inspector" role="tabpanel" hidden={rightPanel !== "inspector"} className="inspector-content">
-          <div className="section-heading node-list-heading"><h2 id="nodes-title">Nodes</h2><span>{validNodes.length}</span></div>
-          <div className="node-picker">
-            <CustomSelect label="Target node" value={target?.id ?? ""} options={nodeOptions}
-              disabled={validNodes.length === 0} onChange={(nodeId) => { if (nodeId) setTargetId(nodeId); }} />
+        <button type="button" className="sidebar-edge-toggle sidebar-edge-toggle-right"
+          aria-label={isInspectorCollapsed ? "Show right sidebar" : "Hide right sidebar"}
+          title={isInspectorCollapsed ? "Show right sidebar" : "Hide right sidebar"}
+          aria-expanded={!isInspectorCollapsed} aria-controls="inspector-panel-scroll"
+          onClick={() => setIsInspectorCollapsed((collapsed) => !collapsed)}>
+          <ChevronIcon direction={isInspectorCollapsed ? "left" : "right"} />
+        </button>
+        <div id="inspector-panel-scroll" className="inspector-panel-scroll">
+          <div className="inspector-tabs" role="tablist" aria-label="Inspector views">
+            {([ ["inspector", "Node"], ["membership", "Membership"], ["log", "Log"] ] as const).map(([id, label]) =>
+              <button type="button" role="tab" key={id} aria-selected={rightPanel === id}
+                aria-controls={`inspector-${id}`} onClick={() => setRightPanel(id)}>{label}</button>)}
           </div>
-          <div className="address-editor">
-            <button type="button" className="address-toggle" aria-expanded={isAddressEditorOpen}
-              aria-controls="address-editor-panel" onClick={() => setIsAddressEditorOpen((open) => !open)}>
-              Manage addresses <ChevronIcon direction={isAddressEditorOpen ? "up" : "down"} className="address-chevron" />
-            </button>
-            <div id="address-editor-panel" className="address-content" hidden={!isAddressEditorOpen}>
-              <p className="muted small">Choose an address to edit its ID or browser URL. Node IDs must be unique.</p>
-              <div className="address-manager">
-                <CustomSelect label="Address to edit" value={String(activeAddressIndex)} options={addressOptions}
-                  onChange={(index) => { if (index !== "") setAddressEditIndex(Number(index)); }} />
-                {addressToEdit && <div className="address-row">
-                  <label>ID<input value={addressToEdit.id} aria-label="Node ID"
-                    aria-invalid={addressToEdit.id.trim() === "" || nodes.some((other, i) => i !== activeAddressIndex && other.id === addressToEdit.id)}
-                    onChange={(event) => {
-                      const id = event.target.value;
-                      updateNodes(nodes.map((item, i) => i === activeAddressIndex ? { ...item, id } : item));
-                      if (targetId === addressToEdit.id) setTargetId(id);
-                    }} /></label>
-                  <label>Browser URL<input value={addressToEdit.url} aria-label="Browser URL"
-                    aria-invalid={!isValidEndpoint(addressToEdit)}
-                    onChange={(event) => updateNodes(nodes.map((item, i) => i === activeAddressIndex ? { ...item, url: event.target.value } : item))} /></label>
-                  <button type="button" className="icon-button" aria-label={`Remove address ${addressToEdit.id}`}
-                    disabled={nodes.length === 1}
-                    onClick={() => setConfirmation({ kind: "remove-address", index: activeAddressIndex, nodeId: addressToEdit.id })}>×</button>
-                </div>}
-              </div>
-              <div className="row address-actions">
-                <button type="button" onClick={() => {
-                  let index = 1;
-                  while (nodes.some((node) => node.id === `node-${index}`)) index++;
-                  const nextNodes = [...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }];
-                  updateNodes(nextNodes);
-                  setAddressEditIndex(nextNodes.length - 1);
-                }}>+ Add address</button>
-                <button type="button" className="ghost" onClick={() => setConfirmation({ kind: "reset-addresses" })}>Reset</button>
+          <section id="inspector-inspector" role="tabpanel" hidden={rightPanel !== "inspector"} className="inspector-content">
+            <div className="section-heading node-list-heading"><h2 id="nodes-title">Nodes</h2><span>{validNodes.length}</span></div>
+            <div className="node-picker">
+              <CustomSelect label="Target node" value={target?.id ?? ""} options={nodeOptions}
+                disabled={validNodes.length === 0} onChange={(nodeId) => { if (nodeId) setTargetId(nodeId); }} />
+            </div>
+            <div className="address-editor">
+              <button type="button" className="address-toggle" aria-expanded={isAddressEditorOpen}
+                aria-controls="address-editor-panel" onClick={() => setIsAddressEditorOpen((open) => !open)}>
+                Manage addresses <ChevronIcon direction={isAddressEditorOpen ? "up" : "down"} className="address-chevron" />
+              </button>
+              <div id="address-editor-panel" className="address-content" hidden={!isAddressEditorOpen}>
+                <p className="muted small">Choose an address to edit its ID or browser URL. Node IDs must be unique.</p>
+                <div className="address-manager">
+                  <CustomSelect label="Address to edit" value={String(activeAddressIndex)} options={addressOptions}
+                    onChange={(index) => { if (index !== "") setAddressEditIndex(Number(index)); }} />
+                  {addressToEdit && <div className="address-row">
+                    <label>ID<input value={addressToEdit.id} aria-label="Node ID"
+                      aria-invalid={addressToEdit.id.trim() === "" || nodes.some((other, i) => i !== activeAddressIndex && other.id === addressToEdit.id)}
+                      onChange={(event) => {
+                        const id = event.target.value;
+                        updateNodes(nodes.map((item, i) => i === activeAddressIndex ? { ...item, id } : item));
+                        if (targetId === addressToEdit.id) setTargetId(id);
+                      }} /></label>
+                    <label>Browser URL<input value={addressToEdit.url} aria-label="Browser URL"
+                      aria-invalid={!isValidEndpoint(addressToEdit)}
+                      onChange={(event) => updateNodes(nodes.map((item, i) => i === activeAddressIndex ? { ...item, url: event.target.value } : item))} /></label>
+                    <button type="button" className="icon-button" aria-label={`Remove address ${addressToEdit.id}`}
+                      disabled={nodes.length === 1}
+                      onClick={() => setConfirmation({ kind: "remove-address", index: activeAddressIndex, nodeId: addressToEdit.id })}>×</button>
+                  </div>}
+                </div>
+                <div className="row address-actions">
+                  <button type="button" onClick={() => {
+                    let index = 1;
+                    while (nodes.some((node) => node.id === `node-${index}`)) index++;
+                    const nextNodes = [...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }];
+                    updateNodes(nextNodes);
+                    setAddressEditIndex(nextNodes.length - 1);
+                  }}>+ Add address</button>
+                  <button type="button" className="ghost" onClick={() => setConfirmation({ kind: "reset-addresses" })}>Reset</button>
+                </div>
               </div>
             </div>
-          </div>
-          <div className="node-inspector-divider" />
-          <div className="section-heading"><h2>Selected node</h2></div>
-          {target ? <>
-            <dl className="inspector-facts">
-              <div><dt>Probe status</dt><dd className={`probe-state ${selectedProbe?.kind ?? "unchecked"}`}>
-                {selectedProbe?.kind === "leader" ? "Leader · quorum confirmed" :
-                  selectedProbe?.kind === "not-leader" ? `Follower${selectedProbe.leaderHint ? ` · Leader ${selectedProbe.leaderHint}` : ""}` :
-                  selectedProbe?.kind === "no-quorum" ? "Leader replied without quorum" :
-                  selectedProbe?.kind === "failed" ? "No response" :
-                  selectedProbe?.kind === "error" ? "Probe returned an error" : "Not checked yet"}
-              </dd></div>
-            </dl>
-            {selectedProbe?.detail && <p className="inspector-note">
-              {selectedProbe.detail === "unreachable" ? "Unreachable" : selectedProbe.detail}
-            </p>}
-          </> : <p className="muted">Add a node address to inspect it.</p>}
-        </section>
+            <div className="node-inspector-divider" />
+            <div className="section-heading"><h2>Selected node</h2></div>
+            {target ? <>
+              <dl className="inspector-facts">
+                <div><dt>Probe status</dt><dd className={`probe-state ${selectedProbe?.kind ?? "unchecked"}`}>
+                  {selectedProbe?.kind === "leader" ? "Leader · quorum confirmed" :
+                    selectedProbe?.kind === "not-leader" ? `Follower${selectedProbe.leaderHint ? ` · Leader ${selectedProbe.leaderHint}` : ""}` :
+                    selectedProbe?.kind === "no-quorum" ? "Leader replied without quorum" :
+                    selectedProbe?.kind === "failed" ? "No response" :
+                    selectedProbe?.kind === "error" ? "Probe returned an error" : "Not checked yet"}
+                </dd></div>
+              </dl>
+              {selectedProbe?.detail && <p className="inspector-note">
+                {selectedProbe.detail === "unreachable" ? "Unreachable" : selectedProbe.detail}
+              </p>}
+            </> : <p className="muted">Add a node address to inspect it.</p>}
+          </section>
 
-        <div id="inspector-membership" role="tabpanel" hidden={rightPanel !== "membership"} className="inspector-content membership-mount">
-          <MembershipPanel target={target} nodes={validNodes} onResult={record} onAddedAddress={(endpoint) => {
-            setNodes((current) => {
-              const next = [...current.filter((node) => node.id !== endpoint.id), endpoint];
-              saveNodes(safeStorage("local"), next);
-              return next;
-            });
-          }} />
-        </div>
-
-        <section id="inspector-log" role="tabpanel" hidden={rightPanel !== "log"} className="inspector-content inspector-log">
-          <div className="panel-heading">
-            <div><h2>Leader log</h2>{logView && <p>From {logView.node} · commit #{logView.commitIndex}</p>}</div>
-            <button type="button" disabled={busy || !target} onClick={() => void requestLog(true)}>
-              {logView ? "Refresh" : "Fetch log"}
-            </button>
+          <div id="inspector-membership" role="tabpanel" hidden={rightPanel !== "membership"} className="inspector-content membership-mount">
+            <MembershipPanel target={target} nodes={validNodes} onResult={record} onAddedAddress={(endpoint) => {
+              setNodes((current) => {
+                const next = [...current.filter((node) => node.id !== endpoint.id), endpoint];
+                saveNodes(safeStorage("local"), next);
+                return next;
+              });
+            }} />
           </div>
-          {logView ? <>
-            <label className="log-search">Search entries
-              <input value={logQuery} onChange={(event) => setLogQuery(event.target.value)} placeholder="Command, key, client…" />
-            </label>
-            <div className="segmented" aria-label="Filter log entries">
-              {(["all", "committed", "pending"] as const).map((filter) =>
-                <button type="button" key={filter} aria-pressed={logFilter === filter} onClick={() => setLogFilter(filter)}>
-                  {filter === "all" ? "All" : filter === "committed" ? "Committed" : "Pending"}
-                </button>)}
+
+          <section id="inspector-log" role="tabpanel" hidden={rightPanel !== "log"} className="inspector-content inspector-log">
+            <div className="panel-heading">
+              <div><h2>Leader log</h2>{logView && <p>From {logView.node} · commit #{logView.commitIndex}</p>}</div>
+              <button type="button" disabled={busy || !target} onClick={() => void requestLog(true)}>
+                {logView ? "Refresh" : "Fetch log"}
+              </button>
             </div>
-            <p className="log-count">{visibleLog.length} of {logView.log.length} entries · fetched {logView.time}</p>
-            {visibleLog.length === 0 ? <p className="empty-filter">{logView.log.length === 0 ? "The log is empty." : "No entries match this view."}</p> :
-              <div className="table-wrap"><table>
-                <thead><tr><th>Index</th><th>Term</th><th>Entry</th><th>Status</th></tr></thead>
-                <tbody>{visibleLog.map((entry) => <tr key={entry.index}>
-                  <td className="mono">#{entry.index}</td><td>{entry.term}</td>
-                  <td className="mono entry-detail">{entry.type === "command" && entry.command
-                    ? [entry.command, ...(entry.args ?? []).map((arg) => JSON.stringify(arg))].join(" ")
-                    : entry.type === "config" ? JSON.stringify(entry.config) : "—"}</td>
-                  <td>{entry.index <= logView.commitIndex ? "Committed" : "Pending"}</td>
-                </tr>)}</tbody>
-              </table></div>}
-          </> : <p className="muted">Fetch the Leader log to inspect replicated entries.</p>}
-        </section>
-        </>}
+            {logView ? <>
+              <label className="log-search">Search entries
+                <input value={logQuery} onChange={(event) => setLogQuery(event.target.value)} placeholder="Command, key, client…" />
+              </label>
+              <div className="segmented" aria-label="Filter log entries">
+                {(["all", "committed", "pending"] as const).map((filter) =>
+                  <button type="button" key={filter} aria-pressed={logFilter === filter} onClick={() => setLogFilter(filter)}>
+                    {filter === "all" ? "All" : filter === "committed" ? "Committed" : "Pending"}
+                  </button>)}
+              </div>
+              <p className="log-count">{visibleLog.length} of {logView.log.length} entries · fetched {logView.time}</p>
+              {visibleLog.length === 0 ? <p className="empty-filter">{logView.log.length === 0 ? "The log is empty." : "No entries match this view."}</p> :
+                <div className="table-wrap"><table>
+                  <thead><tr><th>Index</th><th>Term</th><th>Entry</th><th>Status</th></tr></thead>
+                  <tbody>{visibleLog.map((entry) => <tr key={entry.index}>
+                    <td className="mono">#{entry.index}</td><td>{entry.term}</td>
+                    <td className="mono entry-detail">{entry.type === "command" && entry.command
+                      ? [entry.command, ...(entry.args ?? []).map((arg) => JSON.stringify(arg))].join(" ")
+                      : entry.type === "config" ? JSON.stringify(entry.config) : "—"}</td>
+                    <td>{entry.index <= logView.commitIndex ? "Committed" : "Pending"}</td>
+                  </tr>)}</tbody>
+                </table></div>}
+            </> : <p className="muted">Fetch the Leader log to inspect replicated entries.</p>}
+          </section>
+        </div>
       </aside>
     </main>
 
