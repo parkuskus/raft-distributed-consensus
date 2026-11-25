@@ -29,7 +29,7 @@ body {
   min-width: 320px;
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.5 "Avenir Next", Inter, "Segoe UI", system-ui, sans-serif;
+  font: 15px/1.5 Inter, "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 a { color: inherit; text-decoration: none; }
@@ -69,7 +69,7 @@ button {
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  font-weight: 650;
+  font-weight: 550;
   line-height: 1.2;
   transition: background 160ms, border-color 160ms, box-shadow 160ms, transform 160ms;
 }
@@ -837,3 +837,43 @@ td.mono { font-size: 0.76rem; }
   .trace-tools { gap: 4px; }
   .trace-filters button, .trace-clear { padding: 4px 5px; font-size: 0.62rem; }
 }
+
+/* Typography: restrained weights with a clear reading hierarchy. */
+.raft-app {
+  font-family: Inter, "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+  letter-spacing: 0;
+  text-rendering: optimizeLegibility;
+}
+.raft-app :is(button, input, select, textarea) { font-family: inherit; }
+.raft-app h1, .raft-app h2, .raft-app h3 { font-family: inherit; font-weight: 600; letter-spacing: -0.015em; }
+.raft-app strong, .raft-app b { font-weight: 550; }
+.raft-app button { font-weight: 500; letter-spacing: 0; }
+.raft-app button.primary, .raft-app .send-button { font-weight: 600; }
+.raft-app .header-brand > strong { font-weight: 600; letter-spacing: -0.02em; }
+.raft-app .header-brand > strong span { font-weight: 450; }
+.raft-app .header-context strong, .raft-app .target-context strong { font-weight: 550; }
+.raft-app .section-heading h2, .raft-app .panel-heading h2, .raft-app .attempts-heading h3 {
+  font-family: inherit;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+.raft-app .topology-panel .panel-heading h2 { font-size: 1.08rem; font-weight: 600; }
+.raft-app .node-details strong { font-weight: 550; }
+.raft-app .node-details .mono, .raft-app .line-form input { font-size: 0.71rem; }
+.raft-app .command-form label, .raft-app .membership-form label { font-size: 0.74rem; font-weight: 500; }
+.raft-app .command-form label > span, .raft-app .membership-form label > span { font-weight: 500; }
+.raft-app .examples { font-size: 0.7rem; }
+.raft-app .examples button { font-size: 0.68rem; }
+.raft-app .inspector-facts dt { font-size: 0.72rem; }
+.raft-app .inspector-facts dd { font-size: 0.85rem; font-weight: 500; }
+.raft-app .inspector-facts dd.mono { font-weight: 400; }
+.raft-app .attempt-line .mono { font-size: 0.72rem; }
+.raft-app .inspector-log th { font-weight: 550; }
+.raft-app .topology-node-name, .raft-app .topology-node-status { font-family: inherit; }
+.raft-app .topology-node-name { font-weight: 600; }
+.raft-app .topology-node-status { font-weight: 500; }
+.raft-app .trace-toggle { font-weight: 550; }
+.raft-app .trace-content .history-top .mono { font-weight: 500; }
