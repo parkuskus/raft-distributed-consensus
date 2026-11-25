@@ -59,8 +59,14 @@ const clock = () => new Date().toTimeString().slice(0, 8);
 
 function formatHopOutcome(outcome: string) {
   const redirect = /^NOT_LEADER -> (.+)$/.exec(outcome);
-  if (!redirect) return outcome;
-  return <>NOT_LEADER <ChevronIcon direction="right" className="hop-chevron" /> {redirect[1]}</>;
+  if (redirect) return <>Not Leader <ChevronIcon direction="right" className="attempt-chevron" /> {redirect[1]}</>;
+  return outcome.toLowerCase() === "unreachable" ? "Unreachable" : outcome;
+}
+
+function hopOutcomeTone(outcome: string) {
+  if (outcome === "OK") return "success";
+  if (outcome.startsWith("NOT_LEADER -> ")) return "redirect";
+  return outcome.toLowerCase().includes("unreachable") ? "unreachable" : "error";
 }
 
 function describe(command: CommandName | "request_log", result: RedirectResult<ExecuteResponse | RequestLogResponse>) {
@@ -422,11 +428,17 @@ export function App() {
                 <time>{item.time}</time>
               </div>
               <div className={`result ${item.status}`}>{item.text}</div>
-              {item.hops.length > 0 && <div className="hops small" aria-label="Request route">{item.hops.map((hop, index) =>
-                <span key={index} className="hop">
-                  {index > 0 && <ChevronIcon direction="right" className="hop-chevron" />}
-                  {hop.node.id}: {formatHopOutcome(hop.outcome)}
-                </span>)}</div>}
+              {item.hops.length > 0 && <section className="attempts" aria-label="Request attempts">
+                <div className="attempts-heading"><span>Request attempts</span><span className="attempt-count">{item.hops.length} total</span></div>
+                <ol className="attempt-list">{item.hops.map((hop, index) =>
+                  <li key={index} className="attempt-row">
+                    <span className="attempt-number">{index + 1}</span>
+                    <span className="attempt-node mono">{hop.node.id}</span>
+                    <span className={`attempt-outcome ${hopOutcomeTone(hop.outcome)}`}>
+                      <span className="attempt-status-dot" aria-hidden="true" />{formatHopOutcome(hop.outcome)}
+                    </span>
+                  </li>)}</ol>
+              </section>}
             </li>)}</ol>}
       </div>}
     </footer>
