@@ -617,7 +617,6 @@ td.mono { font-size: 0.76rem; }
 .topology-viewport-controls button:disabled { opacity: 0.42; }
 .topology-zoom-level { min-width: 38px; color: var(--muted); font: 0.62rem var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
 .topology-control-divider { width: 1px; height: 18px; margin: 0 2px; background: var(--border); }
-.topology-viewport-controls .topology-fit { width: auto; min-width: 38px; padding: 0 7px; color: var(--accent); font-size: 0.65rem; font-weight: 600; }
 .topology-viewport-controls .topology-reset-layout { width: auto; min-width: 48px; padding: 0 7px; color: var(--muted); font-size: 0.65rem; font-weight: 550; }
 .topology-link { stroke: #a99a85; stroke-width: 2; stroke-dasharray: 5 5; }
 .topology-node-ring { fill: #fffdf8; stroke: #ad9471; stroke-width: 2.25; filter: drop-shadow(0 7px 10px #3d301f38) drop-shadow(0 1px 2px #3d301f20); transition: fill 160ms ease, stroke 160ms ease, filter 160ms ease; }

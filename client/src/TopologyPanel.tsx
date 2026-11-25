@@ -37,24 +37,6 @@ function distanceBetween(a: Point, b: Point) {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
-function fitMapToNodes(positions: Point[], width: number, height: number): MapView {
-  if (positions.length === 0) return INITIAL_MAP_VIEW;
-
-  const padding = 20;
-  const minX = Math.min(...positions.map(({ x }) => x)) - 76;
-  const maxX = Math.max(...positions.map(({ x }) => x)) + 76;
-  const minY = Math.min(...positions.map(({ y }) => y)) - 60;
-  const maxY = Math.max(...positions.map(({ y }) => y)) + 82;
-  const boundsWidth = maxX - minX;
-  const boundsHeight = maxY - minY;
-  const scale = Math.min(MAX_MAP_SCALE, (width - padding * 2) / boundsWidth, (height - padding * 2) / boundsHeight);
-  return {
-    scale,
-    x: (width - boundsWidth * scale) / 2 - minX * scale,
-    y: (height - boundsHeight * scale) / 2 - minY * scale,
-  };
-}
-
 function position(index: number, count: number) {
   const row = Math.floor(index / COLUMNS);
   const first = row * COLUMNS;
@@ -346,11 +328,11 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
           <output className="topology-zoom-level" aria-label="Zoom level">{Math.round(mapView.scale * 100)}%</output>
           <button type="button" aria-label="Zoom in" title="Zoom in" disabled={mapView.scale >= MAX_MAP_SCALE}
             onClick={() => zoomAroundCenter(1.2)}>+</button>
-          <span className="topology-control-divider" aria-hidden="true" />
-          <button type="button" className="topology-fit" aria-label="Fit all nodes" title="Fit all nodes"
-            onClick={() => updateMapView(fitMapToNodes(nodePositions, canvasWidth, height))}>Fit</button>
-          {hasCustomLayout && <button type="button" className="topology-reset-layout" aria-label="Reset node layout"
-            title="Reset node layout" onClick={resetNodeLayout}>Reset</button>}
+          {hasCustomLayout && <>
+            <span className="topology-control-divider" aria-hidden="true" />
+            <button type="button" className="topology-reset-layout" aria-label="Reset node layout"
+              title="Reset node layout" onClick={resetNodeLayout}>Reset</button>
+          </>}
         </div>
         <svg ref={svgRef} className="topology-canvas" viewBox={`0 0 ${canvasWidth} ${height}`} role="group"
           aria-label="Known addresses and observed Leader hints">
