@@ -646,7 +646,7 @@ td.mono { font-size: 0.76rem; }
 .probe-state.leader { color: var(--ok); }
 .probe-state.failed, .probe-state.error { color: var(--error); }
 .probe-state.no-quorum { color: var(--warn); }
-.inspector-note { margin: 16px 0 0; padding: 10px; border-left: 2px solid var(--accent-light); background: var(--surface-soft); color: var(--muted); font-size: 0.73rem; }
+.inspector-note { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-soft); color: var(--muted); font-size: 0.75rem; line-height: 1.45; overflow-wrap: anywhere; }
 .inspector-count { margin: 22px 0 0; padding-top: 13px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.72rem; }
 .membership-mount { padding: 0; }
 .membership-panel { padding: 17px 15px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }

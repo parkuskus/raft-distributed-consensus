@@ -429,7 +429,9 @@ export function App() {
                   selectedProbe?.kind === "error" ? "Probe returned an error" : "Not checked yet"}
               </dd></div>
             </dl>
-            {selectedProbe?.detail && <p className="inspector-note">{selectedProbe.detail}</p>}
+            {selectedProbe?.detail && <p className="inspector-note">
+              {selectedProbe.detail === "unreachable" ? "Unreachable" : selectedProbe.detail}
+            </p>}
           </> : <p className="muted">Add a node address to inspect it.</p>}
         </section>
 
