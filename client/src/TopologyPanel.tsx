@@ -9,8 +9,8 @@ type Props = {
   onSnapshot?: (snapshot: TopologySnapshot) => void;
 };
 
-const NODE_WIDTH = 116;
-const NODE_HEIGHT = 114;
+const NODE_WIDTH = 90;
+const NODE_HEIGHT = 90;
 const COLUMNS = 3;
 const COLUMN_GAP = 310;
 const ROW_GAP = 156;
@@ -113,20 +113,20 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
                 }
               }}>
               <title>{node.id}</title>
-              <path className="topology-node-shell" d="M-46 -56 H46 Q57 -56 57 -45 V14 Q57 23 49 28 L7 52 Q0 56 -7 52 L-49 28 Q-57 23 -57 14 V-45 Q-57 -56 -46 -56Z" />
-              <circle className="topology-node-halo" cx="0" cy="-12" r="31" />
+              <circle className="topology-node-ring" cx="0" cy="0" r="45" />
+              <circle className="topology-node-halo" cx="0" cy="0" r="34" />
               <g className="topology-node-server" aria-hidden="true">
-                <rect className="topology-node-server-row" x="-20" y="-34" width="40" height="11" rx="4" />
-                <rect className="topology-node-server-row" x="-20" y="-18" width="40" height="11" rx="4" />
-                <rect className="topology-node-server-row" x="-20" y="-2" width="40" height="11" rx="4" />
-                <circle className="topology-node-server-port" cx="-12" cy="-28.5" r="1.7" />
-                <circle className="topology-node-server-port" cx="-12" cy="-12.5" r="1.7" />
-                <circle className="topology-node-server-port" cx="-12" cy="3.5" r="1.7" />
-                <path className="topology-node-server-line" d="M-6 -28.5 H12 M-6 -12.5 H12 M-6 3.5 H12" />
+                <rect className="topology-node-server-row" x="-23" y="-22" width="46" height="12" rx="4" />
+                <rect className="topology-node-server-row" x="-23" y="-5" width="46" height="12" rx="4" />
+                <rect className="topology-node-server-row" x="-23" y="12" width="46" height="12" rx="4" />
+                <circle className="topology-node-server-port" cx="-14" cy="-16" r="2" />
+                <circle className="topology-node-server-port" cx="-14" cy="1" r="2" />
+                <circle className="topology-node-server-port" cx="-14" cy="18" r="2" />
+                <path className="topology-node-server-line" d="M-7 -16 H15 M-7 1 H15 M-7 18 H15" />
               </g>
               {observation?.kind === "leader" && <path className="topology-leader-crown"
-                d="M-15 -47  -11 -56 -4 -49 0 -58 5 -49 12 -55 15 -47 12 -40 H-12Z" aria-hidden="true" />}
-              <text className="topology-node-name" x="0" y="42" textAnchor="middle">{shorten(node.id, 15)}</text>
+                d="M-15 -45 -11 -53 -4 -46 0 -55 5 -46 12 -52 15 -45 12 -37 H-12Z" aria-hidden="true" />}
+              <text className="topology-node-name" x="0" y="64" textAnchor="middle">{shorten(node.id, 16)}</text>
             </g>;
           })}
         </svg>
