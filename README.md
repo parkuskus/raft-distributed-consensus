@@ -72,7 +72,7 @@ A follower responds with `NOT_LEADER` and the leader address. The client follows
 
 In the web client, enter one write command per line in the transaction field and select Run transaction. For example, enter `set("k", "A")` and `append("k", "B")` on separate lines. The cluster commits both writes as one log entry and returns an ordered array of results. A `NO_QUORUM` response leaves the outcome unknown, so retry the same pending transaction instead of creating a new request.
 
-The topology view checks node status automatically every five seconds. It shows each node's Raft role, current term, commit index, heartbeat age, and whether the Leader can confirm quorum. Pause automatic updates or select Refresh status to check immediately. Starting or stopping containers and changing network delay remain Docker/terminal operations.
+The topology view checks node status automatically every five seconds by default. It shows each node's Raft role, current term, commit index, heartbeat age, and whether the Leader can confirm quorum. Adjust the refresh interval and packet animation from Settings, pause automatic updates, or select Refresh status to check immediately. Starting or stopping containers and changing network delay remain Docker/terminal operations.
 
 After 256 newly applied entries, the server replaces the committed prefix with a durable snapshot of values, client results, and membership. The browser shows the snapshot index and term alongside the retained suffix when you request the log. Earlier entries are no longer available from `request_log`. A lagging node installs the snapshot before replicating later entries. Follow the browser and Docker walkthrough in [docs/demo.md](docs/demo.md) to check this behavior without clearing existing state.
 

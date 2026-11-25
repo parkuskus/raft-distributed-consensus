@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ExecuteResponse, LogEntry, RequestLogResponse } from "@raft/shared";
 import {
   COMMANDS,
@@ -40,6 +40,10 @@ type HistoryFilter = "all" | "ok" | "attention";
 type LogFilter = "all" | "committed" | "pending";
 type RightPanel = "inspector" | "membership" | "log";
 type Confirmation = { kind: "remove-address"; index: number; nodeId: string } | { kind: "reset-addresses" };
+type UiSettings = { packetMotion: boolean; packetSpeed: number; statusRefreshSeconds: number };
+
+const SETTINGS_STORAGE_KEY = "raft-ui-settings";
+const DEFAULT_UI_SETTINGS: UiSettings = { packetMotion: true, packetSpeed: 1, statusRefreshSeconds: 5 };
 
 const commandTemplates = [
   { value: "", label: "Choose a template", detail: "Fill the command line" },
@@ -67,7 +71,33 @@ const safeStorage = (kind: "local" | "session"): Storage | null => {
     return null;
   }
 };
+
+function loadUiSettings(storage: Storage | null): UiSettings {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(SETTINGS_STORAGE_KEY) ?? "null");
+    if (typeof parsed !== "object" || parsed === null) return DEFAULT_UI_SETTINGS;
+    const saved = parsed as Partial<UiSettings>;
+    const speed = Number(saved.packetSpeed);
+    const refresh = Number(saved.statusRefreshSeconds);
+    return {
+      packetMotion: typeof saved.packetMotion === "boolean" ? saved.packetMotion : DEFAULT_UI_SETTINGS.packetMotion,
+      packetSpeed: Number.isFinite(speed) ? Math.round(Math.min(2, Math.max(0.5, speed)) * 4) / 4 : DEFAULT_UI_SETTINGS.packetSpeed,
+      statusRefreshSeconds: Number.isFinite(refresh)
+        ? Math.round(Math.min(10, Math.max(2, refresh))) : DEFAULT_UI_SETTINGS.statusRefreshSeconds,
+    };
+  } catch {
+    return DEFAULT_UI_SETTINGS;
+  }
+}
+
 const clock = () => new Date().toTimeString().slice(0, 8);
+
+function SettingsIcon() {
+  return <svg className="settings-icon" viewBox="0 0 20 20" aria-hidden="true">
+    <path d="M8.5 2.3h3l.5 1.9a6.2 6.2 0 0 1 1.4.8l1.8-.7 1.5 2.6-1.4 1.3a6.6 6.6 0 0 1 0 1.6l1.4 1.3-1.5 2.6-1.8-.7a6.2 6.2 0 0 1-1.4.8l-.5 1.9h-3L8 13.8a6.2 6.2 0 0 1-1.4-.8l-1.8.7-1.5-2.6 1.4-1.3a6.6 6.6 0 0 1 0-1.6L3.3 6.9l1.5-2.6 1.8.7A6.2 6.2 0 0 1 8 4.2l.5-1.9Z" />
+    <circle cx="10" cy="9" r="2.4" />
+  </svg>;
+}
 
 function formatHopOutcome(outcome: string) {
   const redirect = /^NOT_LEADER -> (.+)$/.exec(outcome);
@@ -176,8 +206,37 @@ export function App() {
   const [logFilter, setLogFilter] = useState<LogFilter>("all");
   const [logQuery, setLogQuery] = useState("");
   const [copied, setCopied] = useState(false);
+  const [uiSettings, setUiSettings] = useState(() => loadUiSettings(safeStorage("local")));
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const settingsAnchor = useRef<HTMLDivElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const lineInput = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
+
+  useEffect(() => {
+    try {
+      safeStorage("local")?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(uiSettings));
+    } catch { /* Keep the current settings for this session if storage is unavailable. */ }
+  }, [uiSettings]);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !settingsAnchor.current?.contains(event.target)) setIsSettingsOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsSettingsOpen(false);
+        settingsButton.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isSettingsOpen]);
 
   const validNodes = useMemo(() => usableNodes(nodes), [nodes]);
   const target = validNodes.find((node) => node.id === targetId) ?? validNodes[0];
@@ -322,6 +381,10 @@ export function App() {
     } catch { setCopied(false); }
   };
 
+  const updateUiSettings = (patch: Partial<UiSettings>) => {
+    setUiSettings((settings) => ({ ...settings, ...patch }));
+  };
+
   const confirmAddressAction = () => {
     if (!confirmation) return;
     if (confirmation.kind === "remove-address") {
@@ -337,12 +400,36 @@ export function App() {
 
   return <div className={`raft-app${isConfigurationCollapsed ? " configuration-collapsed" : ""}${isInspectorCollapsed ? " inspector-collapsed" : ""}${isTraceOpen ? " trace-open" : ""}`}>
     <header className="raft-header">
-      <div className="header-tools">
-        <span className="target-context">Target <strong>{target?.id ?? "None"}</strong></span>
-        <button type="button" className="session-copy" onClick={() => void copyClientId()}
-          title={sessionState.clientId} aria-label={copied ? "Client ID copied" : "Copy full client ID"}>
-          <span>Client ID</span><strong className="mono">{sessionState.clientId.slice(0, 8)}</strong><span aria-hidden="true">{copied ? "✓" : "⧉"}</span>
+      <div className="settings-anchor" ref={settingsAnchor}>
+        <button ref={settingsButton} type="button" className="settings-trigger" aria-expanded={isSettingsOpen}
+          aria-haspopup="dialog" aria-controls="workspace-settings" onClick={() => setIsSettingsOpen((open) => !open)}>
+          <SettingsIcon /><span>Settings</span><ChevronIcon direction={isSettingsOpen ? "up" : "down"} />
         </button>
+        {isSettingsOpen && <section id="workspace-settings" className="settings-popover" role="dialog" aria-labelledby="settings-title">
+          <div className="settings-heading">
+            <div><h2 id="settings-title">Workspace settings</h2><p>Adjust motion and live status updates.</p></div>
+            <button type="button" className="settings-close" aria-label="Close settings" onClick={() => setIsSettingsOpen(false)}>×</button>
+          </div>
+          <div className="settings-row settings-motion-row">
+            <div><strong>Packet animation</strong><span>Show request and ACK packets on edges</span></div>
+            <button type="button" role="switch" aria-checked={uiSettings.packetMotion} className="settings-switch"
+              onClick={() => updateUiSettings({ packetMotion: !uiSettings.packetMotion })}>
+              <span />
+            </button>
+          </div>
+          <label className="settings-range-row" htmlFor="packet-speed">
+            <span><strong>Packet speed</strong><output htmlFor="packet-speed">{uiSettings.packetSpeed.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}×</output></span>
+            <input id="packet-speed" type="range" min="0.5" max="2" step="0.25" value={uiSettings.packetSpeed}
+              onChange={(event) => updateUiSettings({ packetSpeed: Number(event.target.value) })} />
+            <small><span>Slower</span><span>Faster</span></small>
+          </label>
+          <label className="settings-range-row" htmlFor="status-refresh">
+            <span><strong>Status refresh</strong><output htmlFor="status-refresh">{uiSettings.statusRefreshSeconds} sec</output></span>
+            <input id="status-refresh" type="range" min="2" max="10" step="1" value={uiSettings.statusRefreshSeconds}
+              onChange={(event) => updateUiSettings({ statusRefreshSeconds: Number(event.target.value) })} />
+            <small><span>More often</span><span>Less often</span></small>
+          </label>
+        </section>}
       </div>
     </header>
 
@@ -411,7 +498,9 @@ export function App() {
       </aside>
 
       <section className="topology-stage" aria-label="Cluster visualization">
-        <TopologyPanel nodes={validNodes} selectedId={target?.id} onSelect={setTargetId} onSnapshot={setProbeSnapshot} />
+        <TopologyPanel nodes={validNodes} selectedId={target?.id} onSelect={setTargetId} onSnapshot={setProbeSnapshot}
+          packetMotion={uiSettings.packetMotion} packetSpeed={uiSettings.packetSpeed}
+          statusRefreshSeconds={uiSettings.statusRefreshSeconds} />
       </section>
 
       <aside id="inspector-panel" className={`inspector-panel${isInspectorCollapsed ? " is-collapsed" : ""}`} aria-label="Node inspector">
@@ -559,6 +648,11 @@ export function App() {
             </button>)}
           </div>
           {history.length > 0 && <button type="button" className="trace-clear" onClick={() => setHistory([])}>Clear</button>}
+          <button type="button" className="trace-client-id" onClick={() => void copyClientId()}
+            title={sessionState.clientId} aria-label={copied ? "Client ID copied" : "Copy full client ID"}>
+            <span>Client ID</span><strong className="mono">{sessionState.clientId.slice(0, 8)}</strong>
+            <span className="trace-client-copy" aria-hidden="true">{copied ? "✓" : "⧉"}</span>
+          </button>
         </div>
       </div>
       {isTraceOpen && <div className="trace-content">

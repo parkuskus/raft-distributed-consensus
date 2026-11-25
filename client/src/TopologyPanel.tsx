@@ -9,6 +9,9 @@ type Props = {
   selectedId?: string;
   onSelect: (id: string) => void;
   onSnapshot?: (snapshot: TopologySnapshot) => void;
+  packetMotion: boolean;
+  packetSpeed: number;
+  statusRefreshSeconds: number;
 };
 
 const NODE_WIDTH = 90;
@@ -18,7 +21,7 @@ const COLUMN_GAP = 310;
 const ROW_GAP = 156;
 const MIN_MAP_SCALE = 0.06;
 const MAX_MAP_SCALE = 3.25;
-const MONITOR_INTERVAL_MS = 5000;
+const BASE_PACKET_DURATION_SECONDS = 1.8;
 
 type MapView = { scale: number; x: number; y: number };
 type Point = { x: number; y: number };
@@ -63,7 +66,7 @@ function lineBetween(from: { x: number; y: number }, to: { x: number; y: number 
 const shorten = (value: string, max: number) =>
   value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
-export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props) {
+export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot, packetMotion, packetSpeed, statusRefreshSeconds }: Props) {
   const [snapshot, setSnapshot] = useState<TopologySnapshot | null>(null);
   const [scanning, setScanning] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -356,9 +359,13 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
   useEffect(() => {
     if (!autoRefresh || nodes.length === 0) return;
     void scanRef.current();
-    const timer = window.setInterval(() => void scanRef.current(), MONITOR_INTERVAL_MS);
-    return () => window.clearInterval(timer);
   }, [addresses, autoRefresh, nodes.length]);
+
+  useEffect(() => {
+    if (!autoRefresh || nodes.length === 0) return;
+    const timer = window.setInterval(() => void scanRef.current(), statusRefreshSeconds * 1000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, nodes.length, statusRefreshSeconds]);
 
   const links = current?.observations.flatMap((observation, index) => {
     if (observation.kind !== "not-leader" || !observation.leaderHint) return [];
@@ -400,7 +407,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
       <div><h2 id="topology-title">Cluster topology</h2><p>Click to target · Drag nodes to arrange · Drag empty space to pan · Scroll or pinch to zoom.</p></div>
       <div className="topology-actions">
         <span className={`topology-live-indicator${autoRefresh ? " active" : " paused"}`}>
-          <i aria-hidden="true" />{autoRefresh ? "Live · 5 sec" : "Updates paused"}
+          <i aria-hidden="true" />{autoRefresh ? `Live · ${statusRefreshSeconds} sec` : "Updates paused"}
         </span>
         {current && <span className="topology-time">Checked {current.checkedAt}</span>}
         <button type="button" className="topology-pause" aria-pressed={!autoRefresh}
@@ -486,19 +493,22 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
               const toPoint = nodePositions[to] ?? position(to, nodes.length);
               if (distanceBetween(fromPoint, toPoint) < 1) return null;
               const edge = lineBetween(fromPoint, toPoint);
-              const edgeDelay = (edgeIndex % 4) * 0.17;
+              const edgeDelay = (edgeIndex % 4) * 0.17 / packetSpeed;
+              const packetDuration = `${BASE_PACKET_DURATION_SECONDS / packetSpeed}s`;
               return <g key={`${from}-${to}`}>
                 <line className="topology-link" {...edge} markerEnd={`url(#topology-arrow-${idPrefix})`} />
-                <g className="topology-packet topology-packet-request" aria-hidden="true" pointerEvents="none">
-                  <rect x="-6" y="-4" width="12" height="8" rx="3" />
-                  <path d="M-3 -1.5 0 1 3 -1.5" />
-                  <animateMotion dur="1.8s" begin={`${edgeDelay}s`} repeatCount="indefinite" calcMode="linear"
-                    path={`M ${edge.x2} ${edge.y2} L ${edge.x1} ${edge.y1}`} />
-                </g>
-                <circle className="topology-packet topology-packet-ack" r="3.5" aria-hidden="true" pointerEvents="none">
-                  <animateMotion dur="1.8s" begin={`${edgeDelay + 0.9}s`} repeatCount="indefinite" calcMode="linear"
-                    path={`M ${edge.x1} ${edge.y1} L ${edge.x2} ${edge.y2}`} />
-                </circle>
+                {packetMotion && <>
+                  <g className="topology-packet topology-packet-request" aria-hidden="true" pointerEvents="none">
+                    <rect x="-6" y="-4" width="12" height="8" rx="3" />
+                    <path d="M-3 -1.5 0 1 3 -1.5" />
+                    <animateMotion dur={packetDuration} begin={`${edgeDelay}s`} repeatCount="indefinite" calcMode="linear"
+                      path={`M ${edge.x2} ${edge.y2} L ${edge.x1} ${edge.y1}`} />
+                  </g>
+                  <circle className="topology-packet topology-packet-ack" r="3.5" aria-hidden="true" pointerEvents="none">
+                    <animateMotion dur={packetDuration} begin={`${edgeDelay + BASE_PACKET_DURATION_SECONDS / 2 / packetSpeed}s`}
+                      repeatCount="indefinite" calcMode="linear" path={`M ${edge.x1} ${edge.y1} L ${edge.x2} ${edge.y2}`} />
+                  </circle>
+                </>}
               </g>;
             })}
             {nodes.map((node, index) => {
