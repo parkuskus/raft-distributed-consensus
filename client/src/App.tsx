@@ -154,6 +154,7 @@ export function App() {
   const [isConfigurationCollapsed, setIsConfigurationCollapsed] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
   const [isAddressEditorOpen, setIsAddressEditorOpen] = useState(false);
+  const [addressEditIndex, setAddressEditIndex] = useState(0);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -173,6 +174,8 @@ export function App() {
 
   const validNodes = useMemo(() => usableNodes(nodes), [nodes]);
   const target = validNodes.find((node) => node.id === targetId) ?? validNodes[0];
+  const activeAddressIndex = Math.max(0, Math.min(addressEditIndex, nodes.length - 1));
+  const addressToEdit = nodes[activeAddressIndex];
   const pending = sessionState.pending;
   const currentProbe = probeSnapshot?.addresses === JSON.stringify(validNodes.map(({ id, url }) => [id, url]))
     ? probeSnapshot : null;
@@ -275,6 +278,14 @@ export function App() {
     },
     ...validNodes.map(({ id, url }) => ({ value: id, label: id, detail: url })),
   ];
+  const addressOptions = [
+    { value: "", label: "Choose an address", detail: "Select a node to edit its ID and URL" },
+    ...nodes.map((node, index) => ({
+      value: String(index),
+      label: node.id || `Unnamed node ${index + 1}`,
+      detail: node.url || "No browser URL",
+    })),
+  ];
 
   const copyClientId = async () => {
     try {
@@ -287,9 +298,12 @@ export function App() {
   const confirmAddressAction = () => {
     if (!confirmation) return;
     if (confirmation.kind === "remove-address") {
-      updateNodes(nodes.filter((_, index) => index !== confirmation.index));
+      const nextNodes = nodes.filter((_, index) => index !== confirmation.index);
+      updateNodes(nextNodes);
+      setAddressEditIndex(Math.max(0, Math.min(confirmation.index, nextNodes.length - 1)));
     } else {
       updateNodes(DEFAULT_NODES);
+      setAddressEditIndex(0);
     }
     setConfirmation(null);
   };
@@ -371,24 +385,33 @@ export function App() {
               Manage addresses <ChevronIcon direction={isAddressEditorOpen ? "up" : "down"} className="address-chevron" />
             </button>
             <div id="address-editor-panel" className="address-content" hidden={!isAddressEditorOpen}>
-              <p className="muted small">Browser URLs for this client. Node IDs must be unique.</p>
-              <div className="address-list">
-                {nodes.map((node, index) => <div className="address-row" key={index}>
-                  <label>ID<input value={node.id} aria-label={`Node ${index + 1} ID`}
-                    aria-invalid={node.id.trim() === "" || nodes.some((other, i) => i !== index && other.id === node.id)}
-                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, id: event.target.value } : item))} /></label>
-                  <label>Browser URL<input value={node.url} aria-label={`Node ${index + 1} URL`}
-                    aria-invalid={!isValidEndpoint(node)}
-                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, url: event.target.value } : item))} /></label>
-                  <button type="button" className="icon-button" aria-label={`Remove address ${node.id}`}
-                    disabled={nodes.length === 1} onClick={() => setConfirmation({ kind: "remove-address", index, nodeId: node.id })}>×</button>
-                </div>)}
+              <p className="muted small">Choose an address to edit its ID or browser URL. Node IDs must be unique.</p>
+              <div className="address-manager">
+                <CustomSelect label="Address to edit" value={String(activeAddressIndex)} options={addressOptions}
+                  onChange={(index) => { if (index !== "") setAddressEditIndex(Number(index)); }} />
+                {addressToEdit && <div className="address-row">
+                  <label>ID<input value={addressToEdit.id} aria-label="Node ID"
+                    aria-invalid={addressToEdit.id.trim() === "" || nodes.some((other, i) => i !== activeAddressIndex && other.id === addressToEdit.id)}
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      updateNodes(nodes.map((item, i) => i === activeAddressIndex ? { ...item, id } : item));
+                      if (targetId === addressToEdit.id) setTargetId(id);
+                    }} /></label>
+                  <label>Browser URL<input value={addressToEdit.url} aria-label="Browser URL"
+                    aria-invalid={!isValidEndpoint(addressToEdit)}
+                    onChange={(event) => updateNodes(nodes.map((item, i) => i === activeAddressIndex ? { ...item, url: event.target.value } : item))} /></label>
+                  <button type="button" className="icon-button" aria-label={`Remove address ${addressToEdit.id}`}
+                    disabled={nodes.length === 1}
+                    onClick={() => setConfirmation({ kind: "remove-address", index: activeAddressIndex, nodeId: addressToEdit.id })}>×</button>
+                </div>}
               </div>
               <div className="row address-actions">
                 <button type="button" onClick={() => {
                   let index = 1;
                   while (nodes.some((node) => node.id === `node-${index}`)) index++;
-                  updateNodes([...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }]);
+                  const nextNodes = [...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }];
+                  updateNodes(nextNodes);
+                  setAddressEditIndex(nextNodes.length - 1);
                 }}>+ Add address</button>
                 <button type="button" className="ghost" onClick={() => setConfirmation({ kind: "reset-addresses" })}>Reset</button>
               </div>

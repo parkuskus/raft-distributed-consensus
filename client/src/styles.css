@@ -175,12 +175,17 @@ button.ghost:hover:not(:disabled), button.text-button:hover:not(:disabled) { bac
 .address-editor summary::-webkit-details-marker { display: none; }
 .address-editor[open] summary span { transform: rotate(180deg); }
 .address-editor > p { margin: 11px 0; }
-.address-list { display: grid; gap: 11px; }
+.address-manager { display: grid; gap: 9px; min-width: 0; }
+.address-manager .custom-select-label { font-size: 0.69rem; }
+.address-manager .custom-select-trigger { min-height: 35px; border-radius: 5px; font-size: 0.72rem; }
+.address-manager .custom-select-trigger > span:first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.address-manager .custom-select-menu { max-height: min(300px, 42vh); }
+.address-manager .custom-select-option-copy strong, .address-manager .custom-select-option-copy small { white-space: normal; overflow-wrap: anywhere; }
 .address-row { display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: end; gap: 7px; padding: 10px 0; border-top: 1px solid var(--border); }
 .address-row label { grid-column: 1; display: grid; gap: 4px; color: var(--muted); font-size: 0.72rem; font-weight: 650; }
 .address-row input { min-height: 35px; padding: 6px 8px; font-family: var(--mono); font-size: 0.74rem; }
 .address-row .icon-button { grid-row: 2; grid-column: 2; width: 30px; min-height: 35px; padding: 0; color: var(--error); }
-.address-actions { margin-top: 12px; }
+.address-actions { justify-content: space-between; gap: 7px; margin-top: 12px; }
 .address-actions button { font-size: 0.78rem; padding: 7px 10px; }
 .sidebar-note { display: flex; gap: 12px; padding: 17px; border: 1px solid #dbe8ed; border-radius: 14px; background: #edf8f6; color: #315b60; font-size: 0.81rem; }
 .sidebar-note p { margin: 0; }
