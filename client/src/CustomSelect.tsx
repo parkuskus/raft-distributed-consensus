@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronIcon } from "./ChevronIcon";
 
 export type SelectOption = { value: string; label: string; detail?: string };
 
@@ -92,9 +93,7 @@ export function CustomSelect({ label, value, options, onChange, disabled = false
       aria-controls={`${id}-listbox`} disabled={disabled} onClick={() => open ? close(false) : showAt(selectedIndex)}
       onKeyDown={handleTriggerKeyDown}>
       <span>{selected?.label ?? "Choose an option"}</span>
-      <svg className={`custom-select-chevron${open ? " open" : ""}`} viewBox="0 0 16 16" aria-hidden="true">
-        <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <ChevronIcon direction={open ? "up" : "down"} className="custom-select-arrow" />
     </button>
     <div className="custom-select-menu" id={`${id}-listbox`} role="listbox" hidden={!open}
       aria-labelledby={`${id}-label`} onKeyDown={handleMenuKeyDown}>

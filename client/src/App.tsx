@@ -20,6 +20,7 @@ import { ClientSession, type PendingRequest } from "./lib/session";
 import { MembershipPanel } from "./MembershipPanel";
 import { TopologyPanel } from "./TopologyPanel";
 import { CustomSelect } from "./CustomSelect";
+import { ChevronIcon } from "./ChevronIcon";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { ProbeObservation, TopologySnapshot } from "./lib/topology";
 
@@ -55,6 +56,12 @@ const safeStorage = (kind: "local" | "session"): Storage | null => {
   }
 };
 const clock = () => new Date().toTimeString().slice(0, 8);
+
+function formatHopOutcome(outcome: string) {
+  const redirect = /^NOT_LEADER -> (.+)$/.exec(outcome);
+  if (!redirect) return outcome;
+  return <>NOT_LEADER <ChevronIcon direction="right" className="hop-chevron" /> {redirect[1]}</>;
+}
 
 function describe(command: CommandName | "request_log", result: RedirectResult<ExecuteResponse | RequestLogResponse>) {
   if (result.kind === "unknown") return { status: "unknown" as const, text: `outcome unknown: ${result.reason}` };
@@ -251,7 +258,7 @@ export function App() {
           </form>
           <div className="console-divider"><span>Command line</span></div>
           <form className="line-form" onSubmit={submitLine}>
-            <span className="prompt-symbol" aria-hidden="true">›</span>
+            <span className="prompt-symbol" aria-hidden="true">$</span>
             <input ref={lineInput} value={line} placeholder='set("1", "A") or request_log()'
               aria-label="Command line" aria-invalid={lineError !== null}
               aria-describedby={lineError ? "line-error" : undefined}
@@ -304,7 +311,7 @@ export function App() {
           <div className="address-editor">
             <button type="button" className="address-toggle" aria-expanded={isAddressEditorOpen}
               aria-controls="address-editor-panel" onClick={() => setIsAddressEditorOpen((open) => !open)}>
-              Manage addresses <span className={isAddressEditorOpen ? "open" : ""} aria-hidden="true">⌄</span>
+              Manage addresses <ChevronIcon direction={isAddressEditorOpen ? "up" : "down"} className="address-chevron" />
             </button>
             <div id="address-editor-panel" className="address-content" hidden={!isAddressEditorOpen}>
               <p className="muted small">Browser URLs for this client. Node IDs must be unique.</p>
@@ -393,7 +400,7 @@ export function App() {
     <footer className={`trace-panel${isTraceOpen ? " open" : ""}`}>
       <div className="trace-header">
         <button type="button" className="trace-toggle" aria-expanded={isTraceOpen} onClick={() => setIsTraceOpen((open) => !open)}>
-          <span aria-hidden="true">{isTraceOpen ? "⌄" : "⌃"}</span> Activity <span className="trace-total">{history.length}</span>
+          <ChevronIcon direction={isTraceOpen ? "down" : "up"} /> Activity <span className="trace-total">{history.length}</span>
         </button>
         <span className="trace-summary">{history.filter((item) => item.status === "ok").length} successful · {history.filter((item) => item.status !== "ok").length} need attention</span>
         <div className="trace-tools">
@@ -416,7 +423,10 @@ export function App() {
               <div className="history-top"><span className="mono">{item.label}</span><time>{item.time}</time></div>
               <div className={`result ${item.status}`}>{item.text}</div>
               {item.hops.length > 0 && <div className="hops small" aria-label="Request route">{item.hops.map((hop, index) =>
-                <span key={index} className="hop">{hop.node.id}: {hop.outcome}</span>)}</div>}
+                <span key={index} className="hop">
+                  {index > 0 && <ChevronIcon direction="right" className="hop-chevron" />}
+                  {hop.node.id}: {formatHopOutcome(hop.outcome)}
+                </span>)}</div>}
             </li>)}</ol>}
       </div>}
     </footer>

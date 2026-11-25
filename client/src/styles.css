@@ -225,7 +225,7 @@ button.ghost:hover:not(:disabled), button.text-button:hover:not(:disabled) { bac
 .line-form input { min-height: 34px; padding: 4px 0; border: 0; background: transparent; font-family: var(--mono); font-size: 0.82rem; outline: none; }
 .line-form input:focus-visible { outline: none; }
 .line-form button { min-height: 34px; padding: 7px 14px; }
-.prompt-symbol { color: var(--accent); font: 700 1.3rem var(--mono); }
+.prompt-symbol { color: var(--accent); font: 500 1rem var(--mono); line-height: 1; }
 .examples { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 12px; color: var(--muted); font-size: 0.74rem; }
 .examples > span { margin-right: 3px; }
 .example-chip { min-height: 26px; padding: 4px 8px; border-color: var(--border); background: var(--surface-soft); color: var(--accent); font: 0.72rem var(--mono); }
@@ -270,7 +270,7 @@ button.ghost:hover:not(:disabled), button.text-button:hover:not(:disabled) { bac
 .history-top .mono { font-size: 0.73rem; font-weight: 700; }
 .history-top time { color: var(--muted); font-size: 0.69rem; white-space: nowrap; }
 .hops { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; color: var(--muted); font-size: 0.69rem; }
-.hop + .hop::before { content: "→ "; color: var(--accent); }
+.hop { display: inline-flex; align-items: center; gap: 4px; }
 .result { font-size: 0.83rem; overflow-wrap: anywhere; }
 .result.ok { color: var(--ok); }
 .result.error { color: var(--error); }
@@ -645,7 +645,7 @@ td.mono { font-size: 0.76rem; }
 .line-form { grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px; padding: 3px 3px 3px 8px; border-radius: 5px; background: var(--surface-soft); }
 .line-form input { min-height: 30px; font-size: 0.68rem; }
 .line-form button { min-height: 29px; padding: 5px 8px; border-radius: 4px; font-size: 0.71rem; }
-.prompt-symbol { font-size: 1rem; }
+.prompt-symbol { font-size: 0.8rem; }
 .examples { align-items: flex-start; gap: 3px 7px; margin-top: 8px; font-size: 0.67rem; }
 .examples > span { flex: 0 0 100%; }
 .examples button { min-height: auto; padding: 0; border: 0; background: none; color: var(--accent); font: 0.65rem var(--mono); text-align: left; box-shadow: none; }
@@ -898,8 +898,7 @@ td.mono { font-size: 0.76rem; }
   box-shadow: none;
 }
 .address-toggle:hover:not(:disabled) { border-color: var(--border); background: transparent; color: var(--accent); }
-.address-toggle > span { display: inline-block; transition: transform 150ms ease; }
-.address-toggle > span.open { transform: rotate(180deg); }
+.address-toggle .address-chevron { margin-left: 8px; }
 .address-content > p { margin: 10px 0; font-size: 0.72rem; }
 .custom-select { position: relative; display: grid; min-width: 0; gap: 4px; }
 .custom-select-label { padding-left: 2px; color: var(--muted); font-size: 0.74rem; font-weight: 500; }
@@ -921,8 +920,14 @@ td.mono { font-size: 0.76rem; }
 }
 .custom-select-trigger:hover:not(:disabled) { border-color: var(--accent); background: var(--surface); }
 .custom-select-trigger[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px #8b73551a; }
-.custom-select-chevron { flex: 0 0 auto; width: 15px; height: 15px; color: var(--muted); transition: transform 150ms ease; }
-.custom-select-chevron.open { transform: rotate(180deg); }
+.ui-chevron { display: block; flex: 0 0 14px; width: 14px; height: 14px; color: currentColor; transition: transform 150ms ease; }
+.ui-chevron-up { transform: rotate(180deg); }
+.ui-chevron-right { transform: rotate(-90deg); }
+.ui-chevron-left { transform: rotate(90deg); }
+.custom-select-arrow { color: var(--muted); }
+.address-chevron { color: currentColor; }
+.hop-chevron { flex: 0 0 10px; width: 10px; height: 10px; color: var(--accent); }
+.trace-toggle .ui-chevron { flex-basis: 13px; width: 13px; height: 13px; }
 .custom-select-menu {
   position: absolute;
   z-index: 30;
@@ -1006,6 +1011,6 @@ td.mono { font-size: 0.76rem; }
   .confirm-actions button { min-height: 42px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .custom-select-chevron, .address-toggle > span { transition: none; }
+  .ui-chevron { transition: none; }
   .confirm-dialog { animation: none; }
 }
