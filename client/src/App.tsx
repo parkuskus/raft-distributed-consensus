@@ -38,7 +38,16 @@ type LogFilter = "all" | "committed" | "pending";
 type RightPanel = "inspector" | "membership" | "log";
 type Confirmation = { kind: "remove-address"; index: number; nodeId: string } | { kind: "reset-addresses" };
 
-const examples = ['set("1", "A")', 'get("1")', 'request_log()'];
+const commandTemplates = [
+  { value: "", label: "Choose a template", detail: "Fill the command line" },
+  { value: "ping()", label: "ping()", detail: "Check the cluster" },
+  { value: 'get("key")', label: 'get("key")', detail: "Read a value" },
+  { value: 'set("key", "value")', label: 'set("key", "value")', detail: "Write a value" },
+  { value: 'strln("text")', label: 'strln("text")', detail: "Measure a string" },
+  { value: 'del("key")', label: 'del("key")', detail: "Delete a key" },
+  { value: 'append("key", "value")', label: 'append("key", "value")', detail: "Append to a value" },
+  { value: "request_log()", label: "request_log()", detail: "Fetch the replicated log" },
+];
 const commandDescriptions: Record<CommandName, string> = {
   ping: "Check the cluster response",
   get: "Read a key",
@@ -309,23 +318,21 @@ export function App() {
             <button type="submit" className="primary send-button" disabled={locked}>Send command</button>
           </form>
           <div className="console-divider"><span>Command line</span></div>
-          <form className="line-form" onSubmit={submitLine}>
-            <span className="prompt-symbol" aria-hidden="true">$</span>
-            <input ref={lineInput} value={line} placeholder='set("1", "A") or request_log()'
-              aria-label="Command line" aria-invalid={lineError !== null}
-              aria-describedby={lineError ? "line-error" : undefined}
-              onChange={(event) => { setLine(event.target.value); if (lineError) setLineError(null); }} />
-            <button type="submit" disabled={busy || !target}>Run</button>
+          <form className="line-command" onSubmit={submitLine}>
+            <div className="line-form">
+              <span className="prompt-symbol" aria-hidden="true">$</span>
+              <input ref={lineInput} value={line} placeholder='set("key", "value") or request_log()'
+                aria-label="Command line" aria-invalid={lineError !== null}
+                aria-describedby={lineError ? "line-error" : undefined}
+                onChange={(event) => { setLine(event.target.value); if (lineError) setLineError(null); }} />
+            </div>
+            <div className="line-actions">
+              <CustomSelect label="Template" value={line} options={commandTemplates}
+                onChange={(template) => { setLine(template); setLineError(null); }} />
+              <button type="submit" className="primary line-run" disabled={busy || !target}>Run</button>
+            </div>
           </form>
           {lineError && <p className="error small" id="line-error" role="alert">{lineError}</p>}
-          <div className="examples"><span>Examples:</span>{examples.map((example) =>
-            <button type="button" key={example} onClick={() => {
-              setLine(example); setLineError(null); lineInput.current?.focus();
-            }}>{example}</button>)}</div>
-          <div className="quick-actions">
-            <button type="button" disabled={locked} onClick={() => execute("ping", [])}>Ping cluster</button>
-            <button type="button" disabled={busy || !target} onClick={() => void requestLog()}>request_log</button>
-          </div>
           {pending && !busy && <div className="pending" role="status">
             <div><strong>Request #{pending.seq} needs retry</strong><p className="mono">{formatCommand(pending.command, pending.args)}</p>
               <p>Resend this same request before another data command.</p></div>

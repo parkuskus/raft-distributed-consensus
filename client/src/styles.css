@@ -194,18 +194,17 @@ button.ghost:hover:not(:disabled), button.text-button:hover:not(:disabled) { bac
 .send-button { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; margin-top: 5px; }
 .console-divider { display: flex; align-items: center; gap: 12px; margin: 22px 0 14px; color: #8592a8; font-size: 0.67rem; font-weight: 800; letter-spacing: 0.11em; white-space: nowrap; }
 .console-divider::after { content: ""; width: 100%; height: 1px; background: var(--border); }
-.line-form { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 7px; align-items: center; padding: 5px 5px 5px 13px; border: 1px solid var(--border-strong); border-radius: 11px; background: var(--surface-soft); }
+.line-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px; align-items: center; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-soft); }
 .line-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px #8b73551b; }
 .line-form input { min-height: 34px; padding: 4px 0; border: 0; background: transparent; font-family: var(--mono); font-size: 0.82rem; outline: none; }
 .line-form input:focus-visible { outline: none; }
-.line-form button { min-height: 34px; padding: 7px 14px; }
+.line-command { display: grid; gap: 9px; }
+.line-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.line-actions .custom-select-label { font-size: 0.68rem; }
+.line-actions .custom-select-trigger { min-height: 35px; font-size: 0.71rem; }
+.line-actions .custom-select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-run { min-width: 58px; min-height: 35px; padding: 7px 14px; border-radius: 5px; font-size: 0.75rem; box-shadow: none; }
 .prompt-symbol { color: var(--accent); font: 500 1rem var(--mono); line-height: 1; }
-.examples { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 12px; color: var(--muted); font-size: 0.74rem; }
-.examples > span { margin-right: 3px; }
-.example-chip { min-height: 26px; padding: 4px 8px; border-color: var(--border); background: var(--surface-soft); color: var(--accent); font: 0.72rem var(--mono); }
-.quick-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 19px; }
-.quick-actions button { font-size: 0.81rem; }
-.quick-actions button span { color: var(--accent); }
 .busy-label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 0.78rem; }
 .spinner { width: 12px; height: 12px; border: 2px solid var(--accent-light); border-top-color: var(--accent); border-radius: 50%; animation: spin 650ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -321,8 +320,7 @@ td.mono { font-size: 0.76rem; }
   .command-form, .membership-form { grid-template-columns: 1fr; }
   .membership-browser { grid-column: 1; }
   .membership-actions { grid-column: 1; }
-  .line-form { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .line-form button { padding: 7px 9px; }
+  .line-form { grid-template-columns: auto minmax(0, 1fr); }
   .pending { align-items: flex-start; flex-direction: column; }
   .activity-toolbar { align-items: flex-start; flex-direction: column; }
   .log-toolbar .segmented { max-width: 100%; overflow-x: auto; }
@@ -405,12 +403,6 @@ td.mono { font-size: 0.76rem; }
 .log-panel { background: #fffefd; }
 .section-icon { background: #eee8fa; }
 .section-description { color: var(--muted); }
-.line-form { border-color: #dcd2e7; background: #fbf9ff; }
-.line-form:focus-within { box-shadow: 0 0 0 3px #5e4da81b; }
-.example-chip { border-color: #e5dcef; background: #f6f1fc; }
-.quick-actions button { border-color: #ded6e9; background: #fffefd; }
-.quick-actions button:first-child { border-color: #cde7da; background: #edf8f1; color: var(--ok); }
-.quick-actions button:first-child span { color: var(--ok); }
 .console-divider { color: #8d849a; }
 .segmented { border-color: #e2dbe9; background: #f6f2fa; }
 .segmented button[aria-pressed="true"] { box-shadow: 0 1px 4px #493b6815; }
@@ -590,16 +582,11 @@ td.mono { font-size: 0.76rem; }
 .console-panel .send-button { min-height: 35px; justify-content: center; margin-top: 2px; padding: 7px 10px; border-radius: 5px; font-size: 0.75rem; box-shadow: none; }
 .console-divider { margin: 13px 0 9px; color: var(--muted); font-size: 0.66rem; font-weight: 600; letter-spacing: 0; }
 .console-divider::after { background: var(--border); }
-.line-form { grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px; padding: 3px 3px 3px 8px; border-radius: 5px; background: var(--surface-soft); }
+.line-form { grid-template-columns: auto minmax(0, 1fr); gap: 5px; padding: 3px 8px; border-radius: 5px; background: var(--surface-soft); }
 .line-form input { min-height: 30px; font-size: 0.68rem; }
-.line-form button { min-height: 29px; padding: 5px 8px; border-radius: 4px; font-size: 0.71rem; }
+.line-actions { gap: 7px; }
+.line-run { min-height: 35px; padding: 7px 12px; }
 .prompt-symbol { font-size: 0.8rem; }
-.examples { align-items: flex-start; gap: 3px 7px; margin-top: 8px; font-size: 0.67rem; }
-.examples > span { flex: 0 0 100%; }
-.examples button { min-height: auto; padding: 0; border: 0; background: none; color: var(--accent); font: 0.65rem var(--mono); text-align: left; box-shadow: none; }
-.examples button:hover:not(:disabled) { border: 0; background: none; text-decoration: underline; }
-.quick-actions { gap: 5px; margin-top: 11px; }
-.quick-actions button { min-height: 31px; padding: 6px 8px; border-radius: 5px; font-size: 0.7rem; box-shadow: none; }
 .pending { align-items: flex-start; flex-direction: column; gap: 8px; margin-top: 11px; padding: 10px; border-radius: 5px; }
 .pending p { font-size: 0.7rem; }
 .pending button { min-height: 31px; padding: 6px 9px; border-radius: 5px; box-shadow: none; }
@@ -873,8 +860,6 @@ td.mono { font-size: 0.76rem; }
 .raft-app .node-details .mono, .raft-app .line-form input { font-size: 0.71rem; }
 .raft-app .command-form label, .raft-app .membership-form label { font-size: 0.74rem; font-weight: 500; }
 .raft-app .command-form label > span, .raft-app .membership-form label > span { font-weight: 500; }
-.raft-app .examples { font-size: 0.7rem; }
-.raft-app .examples button { font-size: 0.68rem; }
 .raft-app .inspector-facts dt { font-size: 0.72rem; }
 .raft-app .inspector-facts dd { font-size: 0.85rem; font-weight: 500; }
 .raft-app .inspector-facts dd.mono { font-weight: 400; }
