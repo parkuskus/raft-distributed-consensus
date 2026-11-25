@@ -618,18 +618,20 @@ td.mono { font-size: 0.76rem; }
 .section-heading { align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 .section-heading h2 { margin: 0; color: var(--text); font-size: 0.97rem; font-weight: 680; letter-spacing: -0.01em; }
 .section-heading > span { color: var(--muted); font-size: 0.76rem; }
-.config-panel .nodes { gap: 5px; }
-.config-panel .node-option { gap: 9px; padding: 9px 8px; border-color: transparent; border-radius: 6px; background: transparent; box-shadow: none; }
-.config-panel .node-option:hover { border-color: var(--border); background: var(--surface-soft); }
-.config-panel .node-option.selected { border-color: var(--accent-light); background: var(--surface-soft); box-shadow: inset 2px 0 0 var(--accent); }
-.config-panel .node-option.invalid { border-color: #efdadc; background: #fff7f7; }
-.config-panel .node-indicator { width: 9px; height: 9px; border-width: 1px; }
-.config-panel .node-option.selected .node-indicator { box-shadow: none; }
-.config-panel .node-details strong { font-size: 0.79rem; font-weight: 650; }
-.config-panel .node-details .mono { font-size: 0.66rem; }
-.address-editor { margin-top: 12px; border-top-color: var(--border); }
-.address-editor summary { margin-top: 11px; color: var(--muted); font-size: 0.78rem; font-weight: 600; }
-.address-editor > p { font-size: 0.72rem; }
+.inspector-node-list { gap: 5px; }
+.inspector-node-list .node-option { gap: 9px; padding: 9px 8px; border-color: var(--border); border-radius: 6px; background: var(--surface); box-shadow: none; }
+.inspector-node-list .node-option:hover { border-color: var(--accent-light); background: var(--surface-soft); }
+.inspector-node-list .node-option.selected { border-color: var(--accent-light); background: var(--surface-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.inspector-node-list .node-option.invalid { border-color: #efdadc; background: #fff7f7; }
+.inspector-node-list .node-indicator { width: 9px; height: 9px; border-width: 1px; }
+.inspector-node-list .node-option.selected .node-indicator { box-shadow: none; }
+.inspector-node-list .node-details strong { font-size: 0.79rem; font-weight: 550; }
+.inspector-node-list .node-details .mono { font-size: 0.69rem; }
+.inspector-content .address-editor { margin-top: 10px; border-top: 0; }
+.inspector-content .address-content > p { font-size: 0.72rem; }
+.node-list-heading { margin-bottom: 10px !important; }
+.node-list-heading > span { color: var(--muted); font-size: 0.72rem; }
+.node-inspector-divider { margin: 18px 0 15px; border-top: 1px solid var(--border); }
 .address-actions button { min-height: 32px; padding: 5px 8px; font-size: 0.7rem; }
 .console-panel { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .console-panel .section-heading { align-items: center; }
@@ -794,7 +796,6 @@ td.mono { font-size: 0.76rem; }
   .raft-layout { display: flex; flex-direction: column; flex: 0 0 auto; overflow: visible; }
   .config-panel, .inspector-panel { overflow: visible; }
   .config-panel { padding: 14px; border-right: 0; border-bottom: 1px solid var(--border); }
-  .config-panel .config-section:first-child .nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .config-panel .console-panel .command-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .config-panel .console-panel .send-button { grid-column: 1 / -1; }
   .topology-stage { min-height: 620px; padding: 18px 14px; }
@@ -820,7 +821,6 @@ td.mono { font-size: 0.76rem; }
   .header-context strong { font-size: 0.79rem; }
   .raft-header .session-copy { gap: 5px; padding: 4px 6px; font-size: 0.67rem; }
   .raft-header .session-copy > span:first-child { display: none; }
-  .config-panel .config-section:first-child .nodes { grid-template-columns: 1fr; }
   .config-panel .console-panel .command-form, .membership-panel .membership-form { grid-template-columns: 1fr; }
   .config-panel .console-panel .send-button, .membership-panel .membership-browser,
   .membership-panel .membership-actions { grid-column: auto; }
@@ -897,7 +897,6 @@ td.mono { font-size: 0.76rem; }
   font-weight: 500;
   box-shadow: none;
 }
-.config-panel .address-editor { border-top: 0; }
 .address-toggle:hover:not(:disabled) { border-color: var(--border); background: transparent; color: var(--accent); }
 .address-toggle > span { display: inline-block; transition: transform 150ms ease; }
 .address-toggle > span.open { transform: rotate(180deg); }

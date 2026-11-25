@@ -236,54 +236,7 @@ export function App() {
     </header>
 
     <main className="raft-layout">
-      <aside className="config-panel" aria-label="Cluster controls">
-        <section className="config-section" aria-labelledby="nodes-title">
-          <div className="section-heading"><h2 id="nodes-title">Nodes</h2><span>{validNodes.length}</span></div>
-          <ul className="nodes">
-            {nodes.map((node, index) => {
-              const valid = validNodes.includes(node);
-              return <li key={`${index}-${node.id}`}>
-                <label className={`node-option${valid && node.id === target?.id ? " selected" : ""}${valid ? "" : " invalid"}`}>
-                  <input type="radio" name="target" checked={valid && node.id === target?.id}
-                    disabled={!valid} onChange={() => setTargetId(node.id)} />
-                  <span className="node-indicator" aria-hidden="true" />
-                  <span className="node-details"><strong>{node.id || "Unnamed node"}</strong>
-                    <span className="mono">{node.url || "No URL"}</span></span>
-                </label>
-              </li>;
-            })}
-          </ul>
-          <div className="address-editor">
-            <button type="button" className="address-toggle" aria-expanded={isAddressEditorOpen}
-              aria-controls="address-editor-panel" onClick={() => setIsAddressEditorOpen((open) => !open)}>
-              Manage addresses <span className={isAddressEditorOpen ? "open" : ""} aria-hidden="true">⌄</span>
-            </button>
-            <div id="address-editor-panel" className="address-content" hidden={!isAddressEditorOpen}>
-              <p className="muted small">Browser URLs for this client. Node IDs must be unique.</p>
-              <div className="address-list">
-                {nodes.map((node, index) => <div className="address-row" key={index}>
-                  <label>ID<input value={node.id} aria-label={`Node ${index + 1} ID`}
-                    aria-invalid={node.id.trim() === "" || nodes.some((other, i) => i !== index && other.id === node.id)}
-                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, id: event.target.value } : item))} /></label>
-                  <label>Browser URL<input value={node.url} aria-label={`Node ${index + 1} URL`}
-                    aria-invalid={!isValidEndpoint(node)}
-                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, url: event.target.value } : item))} /></label>
-                  <button type="button" className="icon-button" aria-label={`Remove address ${node.id}`}
-                    disabled={nodes.length === 1} onClick={() => setConfirmation({ kind: "remove-address", index, nodeId: node.id })}>×</button>
-                </div>)}
-              </div>
-              <div className="row address-actions">
-                <button type="button" onClick={() => {
-                  let index = 1;
-                  while (nodes.some((node) => node.id === `node-${index}`)) index++;
-                  updateNodes([...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }]);
-                }}>+ Add address</button>
-                <button type="button" className="ghost" onClick={() => setConfirmation({ kind: "reset-addresses" })}>Reset</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
+      <aside className="config-panel" aria-label="Command controls">
         <section className="config-section console-panel" id="console" aria-labelledby="console-title">
           <div className="section-heading"><h2 id="console-title">Command</h2>{busy && <span className="busy-label" role="status"><span className="spinner" /> Waiting…</span>}</div>
           <form className="command-form" onSubmit={submitForm}>
@@ -333,11 +286,54 @@ export function App() {
               aria-controls={`inspector-${id}`} onClick={() => setRightPanel(id)}>{label}</button>)}
         </div>
         <section id="inspector-inspector" role="tabpanel" hidden={rightPanel !== "inspector"} className="inspector-content">
-          <div className="section-heading"><h2>Node details</h2></div>
+          <div className="section-heading node-list-heading"><h2 id="nodes-title">Nodes</h2><span>{validNodes.length}</span></div>
+          <ul className="nodes inspector-node-list">
+            {nodes.map((node, index) => {
+              const valid = validNodes.includes(node);
+              return <li key={`${index}-${node.id}`}>
+                <label className={`node-option${valid && node.id === target?.id ? " selected" : ""}${valid ? "" : " invalid"}`}>
+                  <input type="radio" name="target" checked={valid && node.id === target?.id}
+                    disabled={!valid} onChange={() => setTargetId(node.id)} />
+                  <span className="node-indicator" aria-hidden="true" />
+                  <span className="node-details"><strong>{node.id || "Unnamed node"}</strong>
+                    <span className="mono">{node.url || "No URL"}</span></span>
+                </label>
+              </li>;
+            })}
+          </ul>
+          <div className="address-editor">
+            <button type="button" className="address-toggle" aria-expanded={isAddressEditorOpen}
+              aria-controls="address-editor-panel" onClick={() => setIsAddressEditorOpen((open) => !open)}>
+              Manage addresses <span className={isAddressEditorOpen ? "open" : ""} aria-hidden="true">⌄</span>
+            </button>
+            <div id="address-editor-panel" className="address-content" hidden={!isAddressEditorOpen}>
+              <p className="muted small">Browser URLs for this client. Node IDs must be unique.</p>
+              <div className="address-list">
+                {nodes.map((node, index) => <div className="address-row" key={index}>
+                  <label>ID<input value={node.id} aria-label={`Node ${index + 1} ID`}
+                    aria-invalid={node.id.trim() === "" || nodes.some((other, i) => i !== index && other.id === node.id)}
+                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, id: event.target.value } : item))} /></label>
+                  <label>Browser URL<input value={node.url} aria-label={`Node ${index + 1} URL`}
+                    aria-invalid={!isValidEndpoint(node)}
+                    onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, url: event.target.value } : item))} /></label>
+                  <button type="button" className="icon-button" aria-label={`Remove address ${node.id}`}
+                    disabled={nodes.length === 1} onClick={() => setConfirmation({ kind: "remove-address", index, nodeId: node.id })}>×</button>
+                </div>)}
+              </div>
+              <div className="row address-actions">
+                <button type="button" onClick={() => {
+                  let index = 1;
+                  while (nodes.some((node) => node.id === `node-${index}`)) index++;
+                  updateNodes([...nodes, { id: `node-${index}`, url: `http://127.0.0.1:${7000 + index}` }]);
+                }}>+ Add address</button>
+                <button type="button" className="ghost" onClick={() => setConfirmation({ kind: "reset-addresses" })}>Reset</button>
+              </div>
+            </div>
+          </div>
+          <div className="node-inspector-divider" />
+          <div className="section-heading"><h2>Selected node</h2></div>
           {target ? <>
             <dl className="inspector-facts">
-              <div><dt>Selected node</dt><dd>{target.id}</dd></div>
-              <div><dt>Browser URL</dt><dd className="mono">{target.url}</dd></div>
               <div><dt>Probe status</dt><dd className={`probe-state ${selectedProbe?.kind ?? "unchecked"}`}>
                 {selectedProbe?.kind === "leader" ? "Leader · quorum confirmed" :
                   selectedProbe?.kind === "not-leader" ? `Follower${selectedProbe.leaderHint ? ` · Leader ${selectedProbe.leaderHint}` : ""}` :
@@ -348,7 +344,6 @@ export function App() {
             </dl>
             {selectedProbe?.detail && <p className="inspector-note">{selectedProbe.detail}</p>}
           </> : <p className="muted">Add a node address to inspect it.</p>}
-          <p className="inspector-count">{validNodes.length} valid node {validNodes.length === 1 ? "address" : "addresses"}</p>
         </section>
 
         <div id="inspector-membership" role="tabpanel" hidden={rightPanel !== "membership"} className="inspector-content membership-mount">
