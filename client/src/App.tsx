@@ -5,6 +5,7 @@ import {
   formatCommand,
   formatResult,
   parseInput,
+  parseTransaction,
   type CommandName,
 } from "./lib/command";
 import { DEFAULT_NODES, isValidEndpoint, loadNodes, saveNodes } from "./lib/address-book";
@@ -68,6 +69,8 @@ export function App() {
   const [value, setValue] = useState("");
   const [line, setLine] = useState("");
   const [lineError, setLineError] = useState<string | null>(null);
+  const [transactionText, setTransactionText] = useState("");
+  const [transactionError, setTransactionError] = useState<string | null>(null);
   const nextId = useRef(1);
 
   const validNodes = useMemo(() => nodes.filter(isValidEndpoint), [nodes]);
@@ -88,14 +91,17 @@ export function App() {
     setBusy(true);
     try {
       const result = await callWithRedirect(target, validNodes, executeCall({
-        command: request.command,
-        args: request.args,
-        clientId: sessionState.clientId,
-        seq: request.seq,
+        ...request, clientId: session.state.clientId,
       }));
       session.complete(request.seq, result);
       setSessionState(session.state);
-      record(`#${request.seq} ${formatCommand(request.command, request.args)}`, result.hops, describe(request.command, result));
+      record(`#${request.seq} ${request.command === "transaction"
+        ? `transaction(${request.operations.length} writes)` : formatCommand(request.command, request.args)}`,
+      result.hops, request.command === "transaction"
+        ? result.kind === "unknown" ? { status: "unknown", text: `outcome unknown: ${result.reason}` }
+          : result.response.ok ? { status: "ok", text: JSON.stringify(result.response.result) }
+            : { status: "error", text: result.response.error }
+        : describe(request.command, result));
     } finally {
       setBusy(false);
     }
@@ -104,6 +110,17 @@ export function App() {
   const execute = (name: CommandName, args: string[]) => {
     if (busy || pending) return;
     const request = session.begin(name, args);
+    setSessionState(session.state);
+    void send(request);
+  };
+
+  const submitTransaction = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || pending) return;
+    const parsed = parseTransaction(transactionText);
+    if (parsed.kind === "error") { setTransactionError(parsed.message); return; }
+    setTransactionError(null);
+    const request = session.beginTransaction(parsed.operations);
     setSessionState(session.state);
     void send(request);
   };
@@ -246,6 +263,18 @@ export function App() {
             </form>
             {lineError && <p className="error small">{lineError}</p>}
 
+            <form className="transaction-form" onSubmit={submitTransaction}>
+              <label>
+                <span>Transaction writes, one command per line</span>
+                <textarea value={transactionText} aria-label="Transaction writes"
+                  aria-invalid={transactionError !== null}
+                  placeholder={'set("k", "A")\nappend("k", "B")'}
+                  onChange={(event) => setTransactionText(event.target.value)} />
+              </label>
+              <button type="submit" disabled={locked}>Run transaction</button>
+            </form>
+            {transactionError && <p className="error small">{transactionError}</p>}
+
             <div className="row">
               <button type="button" disabled={locked} onClick={() => execute("ping", [])}>ping</button>
               <button type="button" disabled={busy || !target} onClick={() => void requestLog()}>request_log</button>
@@ -255,7 +284,8 @@ export function App() {
             {pending && !busy && (
               <div className="pending" role="status">
                 <p>
-                  <strong>#{pending.seq} {formatCommand(pending.command, pending.args)}</strong> has no definitive result yet.
+                  <strong>#{pending.seq} {pending.command === "transaction"
+                    ? `transaction(${pending.operations.length} writes)` : formatCommand(pending.command, pending.args)}</strong> has no definitive result yet.
                   Select a reachable node and retry this request before sending another command.
                 </p>
                 <div className="row">
@@ -289,7 +319,8 @@ export function App() {
                           <td>{entry.term}</td>
                           <td>{entry.type}</td>
                           <td className="mono">
-                            {entry.type === "command" && entry.command
+                            {entry.type === "transaction" ? JSON.stringify(entry.operations)
+                              : entry.type === "command" && entry.command
                               ? [entry.command, ...(entry.args ?? []).map((arg) => JSON.stringify(arg))].join(" ")
                               : entry.type === "config" ? JSON.stringify(entry.config) : "—"}
                           </td>

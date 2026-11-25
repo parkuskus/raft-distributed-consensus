@@ -81,3 +81,19 @@ test("an empty value is a valid argument", () => {
   assert.equal(machine.store.get("3"), "UwU");
   assert.equal(machine.store.get("4"), "Onii-Chan");
 });
+
+test("transaction applies ordered writes once and caches the entire result", () => {
+  const machine = new StateMachine();
+  const entry: LogEntry = { index: 1, term: 1, type: "transaction", clientId: "tx", seq: 1,
+    operations: [{ command: "set", args: ["k", ""] }, { command: "append", args: ["k", "x"] },
+      { command: "del", args: ["k"] }] };
+  assert.deepEqual(machine.apply(entry), { ok: true, result: ["OK", "OK", "x"] });
+  assert.equal(machine.store.get("k"), "");
+  assert.deepEqual(machine.apply({ ...entry, index: 2 }), { ok: true, result: ["OK", "OK", "x"] });
+  assert.deepEqual(machine.apply({ ...entry, index: 3, operations: [{ command: "set", args: ["k", "bad"] }] }),
+    { ok: false, error: "REQUEST_CONFLICT" });
+  assert.deepEqual(machine.apply({ index: 5, term: 1, type: "command", command: "del", args: ["k"],
+    clientId: "tx", seq: 1 }), { ok: false, error: "REQUEST_CONFLICT" });
+  assert.deepEqual(machine.apply({ ...entry, index: 4, seq: 0 }), { ok: false, error: "STALE_REQUEST" });
+  assert.equal(machine.store.get("k"), "");
+});

@@ -8,6 +8,7 @@ A distributed in-memory key-value store built with TypeScript and Node.js. It us
 
 - Raft heartbeats and randomized leader election.
 - Replicated logs with majority-quorum commits and read barriers.
+- Ordered write transactions containing `set`, `append`, and `del` in one committed log entry.
 - Key-value commands: `ping`, `get`, `set`, `strln`, `del`, and `append`. The client also accepts `strlen` as an alias for `strln`.
 - Client-side redirects from followers to the known leader, with safe retries using client IDs and sequence numbers.
 - Membership changes using learner admission and joint consensus; nodes can be added or removed after the cluster starts.
@@ -66,6 +67,8 @@ Invoke-RestMethod -Uri http://127.0.0.1:7001/client/execute -Method Post -Conten
 ```
 
 A follower responds with `NOT_LEADER` and the leader address; the client follows the redirect. The leader returns `PONG` when it can confirm a quorum.
+
+In the web client, enter one write command per line in the transaction field and select Run transaction. For example, enter `set("k", "A")` and `append("k", "B")` on separate lines. The cluster commits both writes as one log entry and returns an ordered array of results. A `NO_QUORUM` response leaves the outcome unknown, so retry the same pending transaction instead of creating a new request.
 
 Run the automated checks and production client build:
 

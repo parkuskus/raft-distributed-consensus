@@ -13,7 +13,7 @@ import type {
   RequestVoteRequest,
   RequestVoteResponse,
 } from "@raft/shared";
-import { isAdmitLearnerRequest, isLogEntry } from "@raft/shared";
+import { isAdmitLearnerRequest, isExecuteRequest, isLogEntry } from "@raft/shared";
 
 type MaybePromise<T> = T | Promise<T>;
 export type HttpHandlers = {
@@ -46,10 +46,7 @@ const validators: Record<string, (body: unknown) => boolean> = {
     Array.isArray(body.entries) && body.entries.every(isLogEntry) && isInteger(body.leaderCommit),
   requestVote: (body) => isRecord(body) && isInteger(body.term) && isString(body.candidateId) &&
     isInteger(body.lastLogIndex) && isInteger(body.lastLogTerm),
-  execute: (body) => isRecord(body) &&
-    ["ping", "get", "set", "strln", "strlen", "del", "append"].includes(String(body.command)) &&
-    Array.isArray(body.args) && body.args.every((arg) => typeof arg === "string") &&
-    isString(body.clientId) && isInteger(body.seq),
+  execute: isExecuteRequest,
   clusterChange: (body) => isRecord(body) && isAddress(body.address) &&
     (body.learner === undefined || typeof body.learner === "boolean") &&
     (body.admissionIndex === undefined || (isInteger(body.admissionIndex) && Number(body.admissionIndex) > 0)),
@@ -89,7 +86,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
       // The demo script says strlen while the spec says strln; both run the same command.
       handle: (body) => {
         const request = body as ExecuteRequest;
-        return handlers.execute(String(request.command) === "strlen" ? { ...request, command: "strln" } : request);
+        if (String(request.command) === "strlen") {
+          return handlers.execute({ ...(request as Extract<ExecuteRequest, { args: string[] }>), command: "strln" });
+        }
+        return handlers.execute(request);
       },
     },
     "GET /client/request-log": {

@@ -209,6 +209,62 @@ test("retrying the same clientId/seq never applies the command twice", async () 
   });
 });
 
+test("transaction is one committed entry and retains its result after failover and restart", async () => {
+  await withCluster(3, async (members, make) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    const request: ExecuteRequest = { command: "transaction", clientId: "tx", seq: 1,
+      operations: [{ command: "set", args: ["k", ""] }, { command: "append", args: ["k", "x"] },
+        { command: "del", args: ["k"] }, { command: "append", args: ["k", "y"] }] };
+    assert.deepEqual(await executeRequest(members[1].node, request),
+      { ok: false, error: "NOT_LEADER", leader: leader.address });
+    assert.deepEqual(await executeRequest(leader, request), { ok: true, result: ["OK", "OK", "x", "OK"] });
+    assert.equal(leader.log.filter((entry) => entry.type === "transaction").length, 1);
+    await waitFor(() => members.every((member) => sameLogAs(leader, member.node)));
+    await close(members[0]);
+    assert.equal(await members[1].node.startElection(), true);
+    assert.deepEqual(await executeRequest(members[1].node, request), { ok: true, result: ["OK", "OK", "x", "OK"] });
+    await close(members[2]);
+    members[2].node = make(2);
+    members[2].server = await listen(members[2].node);
+    await members[2].node.start();
+    await waitFor(() => sameLogAs(members[1].node, members[2].node));
+    assert.equal(members[2].node.store.get("k"), "y");
+    assert.deepEqual(await executeRequest(members[1].node, { ...request, operations: [{ command: "set", args: ["k", "bad"] }] }),
+      { ok: false, error: "REQUEST_CONFLICT" });
+    assert.equal(members[1].node.store.get("k"), "y");
+  });
+});
+
+test("transaction without quorum remains unapplied and can be retried unchanged", async () => {
+  await withCluster(4, async (members) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    await close(members[2]);
+    await close(members[3]);
+    const request: ExecuteRequest = { command: "transaction", clientId: "tx-no-quorum", seq: 1,
+      operations: [{ command: "set", args: ["a", "1"] }, { command: "set", args: ["b", "2"] }] };
+    assert.deepEqual(await executeRequest(leader, request), { ok: false, error: "NO_QUORUM" });
+    assert.deepEqual([leader.store.get("a"), leader.store.get("b")], ["", ""]);
+    members[2].server = await listen(members[2].node);
+    assert.deepEqual(await executeRequest(leader, request), { ok: true, result: ["OK", "OK"] });
+    assert.deepEqual([leader.store.get("a"), leader.store.get("b")], ["1", "2"]);
+  });
+});
+
+test("invalid transaction is rejected before appending or changing the store", async () => {
+  await withCluster(3, async (members) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    const before = leader.log.length;
+    assert.deepEqual(await leader.execute({ command: "transaction", clientId: "bad", seq: 1,
+      operations: [{ command: "set", args: ["k", "x"] }, { command: "get", args: ["k"] }] } as never),
+    { ok: false, error: "BAD_REQUEST" });
+    assert.equal(leader.log.length, before);
+    assert.equal(leader.store.get("k"), "");
+  });
+});
+
 test("HTTP request_log rejects a partitioned Leader and redirects a Follower", async () => {
   await withCluster(4, async (members) => {
     const leader = members[0].node;

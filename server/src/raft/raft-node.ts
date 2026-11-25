@@ -15,7 +15,7 @@ import type {
   RequestVoteRequest,
   RequestVoteResponse,
 } from "@raft/shared";
-import { isAdmitLearnerResponse, isAppendEntriesResponse, isNodeAddress, isNodeList, isRequestVoteResponse } from "@raft/shared";
+import { isAdmitLearnerResponse, isAppendEntriesResponse, isExecuteRequest, isNodeAddress, isNodeList, isRequestVoteResponse } from "@raft/shared";
 import { existsSync } from "node:fs";
 import { rpc } from "../http/rpc-client.js";
 import { decideVote, lastLogPosition, quorumSize, randomElectionTimeout } from "./election.js";
@@ -27,7 +27,9 @@ import { loadState, saveState, type RaftPersistentState } from "./state-store.js
 import { commandArity, StateMachine } from "../app/state-machine.js";
 
 const roleChange = (from: NodeRole, to: NodeRole = "FOLLOWER") => from === to ? "" : `; ${from} -> ${to}`;
-const describe = (entry: LogEntry) => entry.type === "command"
+const describe = (entry: LogEntry) => entry.type === "transaction"
+  ? `transaction(${JSON.stringify(entry.operations)})`
+  : entry.type === "command"
   ? `${entry.command}(${(entry.args ?? []).map((arg) => JSON.stringify(arg)).join(", ")})`
   : entry.type;
 const range = (from: number, to: number) => from === to ? `#${from}` : `#${from}..#${to}`;
@@ -592,14 +594,17 @@ export class RaftNode {
 
   async execute(request: ExecuteRequest): Promise<ClientResponse<unknown>> {
     if (this.currentRole !== "LEADER") return this.redirect(`execute ${request.command}`);
+    if (!isExecuteRequest(request)) return { ok: false, error: "BAD_REQUEST" };
     if (request.command === "ping") return this.ping();
     const { command } = request;
-    if (request.args.length !== commandArity[command]) return { ok: false, error: "BAD_REQUEST" };
+    if (command !== "transaction" && request.args.length !== commandArity[command]) {
+      return { ok: false, error: "BAD_REQUEST" };
+    }
 
     // Reads go through the log too, so every answer reflects a majority-committed state (R5, R9).
-    const index = this.appendToLog({
-      type: "command", command, args: request.args, clientId: request.clientId, seq: request.seq,
-    });
+    const index = this.appendToLog(command === "transaction"
+      ? { type: "transaction", operations: request.operations, clientId: request.clientId, seq: request.seq }
+      : { type: "command", command, args: request.args, clientId: request.clientId, seq: request.seq });
     logAction(this.address, this.currentRole,
       `appended #${index} ${describe(this.state.log[index - 1])} from client ${request.clientId} seq ${request.seq}`);
     const response = this.waitForApply(index);
@@ -756,7 +761,7 @@ export class RaftNode {
         logAction(this.address, this.currentRole, `applied ${next.phase} configuration #${entry.index}: ${nextNodes.map((node) => node.id).join(", ")}`);
         response = { ok: true, result: { phase: next.phase } };
       }
-      if (entry.type === "command") {
+      if (entry.type === "command" || entry.type === "transaction") {
         logAction(this.address, this.currentRole, `applied #${entry.index} ${describe(entry)} -> ${
           response.ok ? JSON.stringify(response.result) : response.error}`);
       }

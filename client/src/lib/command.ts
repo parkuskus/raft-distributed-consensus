@@ -1,6 +1,6 @@
-import type { ExecuteRequest } from "@raft/shared";
+import type { ExecuteRequest, TransactionCommand } from "@raft/shared";
 
-export type CommandName = ExecuteRequest["command"];
+export type CommandName = Exclude<ExecuteRequest["command"], "transaction">;
 export type ParsedInput =
   | { kind: "execute"; command: CommandName; args: string[] }
   | { kind: "request_log" }
@@ -84,6 +84,25 @@ export function parseInput(text: string): ParsedInput {
   const args = tokenize(call ? call[2] : trimmed.slice(name.length), call ? "call" : "shell");
   if (typeof args === "string") return { kind: "error", message: args };
   return buildExecute(name, args);
+}
+
+export function parseTransaction(text: string):
+  | { kind: "transaction"; operations: TransactionCommand[] }
+  | { kind: "error"; message: string } {
+  const lines = text.split(/\r?\n/);
+  const operations: TransactionCommand[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const parsed = parseInput(line);
+    if (parsed.kind !== "execute" || !["set", "append", "del"].includes(parsed.command)) {
+      return { kind: "error", message: `line ${index + 1} must be set, append, or del` };
+    }
+    operations.push(parsed.command === "del"
+      ? { command: "del", args: [parsed.args[0]] }
+      : { command: parsed.command as "set" | "append", args: [parsed.args[0], parsed.args[1]] });
+  }
+  return operations.length ? { kind: "transaction", operations } :
+    { kind: "error", message: "transaction needs at least one write" };
 }
 
 export function formatCommand(command: CommandName, args: string[]): string {

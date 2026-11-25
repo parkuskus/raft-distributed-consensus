@@ -162,8 +162,10 @@ test("D-M3 queues remove/add while data requests succeed during learner catch-up
       await waitFor(() => catchingUp);
       assert.equal(leader.voterIds.includes(addresses[5].id), false);
       assert.equal(members[5].node.role, "LEARNER");
-      assert.deepEqual(await leader.execute({ command: "set", args: ["crocodilo", "bombardino"], clientId: "demo", seq: 1 }), { ok: true, result: "OK" });
-      assert.deepEqual(await leader.execute({ command: "set", args: ["tung-tung-tung", "sahur"], clientId: "demo", seq: 2 }), { ok: true, result: "OK" });
+      assert.deepEqual(await leader.execute({ command: "transaction", operations: [
+        { command: "set", args: ["crocodilo", "bombardino"] },
+        { command: "set", args: ["tung-tung-tung", "sahur"] },
+      ], clientId: "demo", seq: 1 }), { ok: true, result: ["OK", "OK"] });
     } finally { release(); }
     assert.ok((await changes).every((result) => result.ok));
     await waitFor(() => members[5].node.store.get("tung-tung-tung") === "sahur");

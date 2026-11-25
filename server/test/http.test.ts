@@ -73,6 +73,27 @@ test("POST execute routes valid JSON and returns the handler response", async ()
   });
 });
 
+test("POST execute accepts one transaction and rejects an invalid operation before routing", async () => {
+  const seen: unknown[] = [];
+  await withAppServer(async (baseUrl) => {
+    const post = async (operations: unknown) => {
+      const response = await fetch(`${baseUrl}/client/execute`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ command: "transaction", operations, clientId: "client-a", seq: 1 }),
+      });
+      return [response.status, await response.json()];
+    };
+    const operations = [{ command: "set", args: ["k", ""] }, { command: "append", args: ["k", "x"] }];
+    assert.deepEqual(await post(operations), [200, { ok: true, result: ["OK", "OK"] }]);
+    assert.deepEqual(seen, [{ command: "transaction", operations, clientId: "client-a", seq: 1 }]);
+    for (const invalid of [[], [{ command: "get", args: ["k"] }], [{ command: "set", args: ["k"] }],
+      [{ command: "append", args: ["k", 5] }]]) {
+      assert.deepEqual(await post(invalid), [400, { ok: false, error: "BAD_REQUEST" }]);
+    }
+    assert.equal(seen.length, 1);
+  }, handlers({ execute: async (request: unknown) => { seen.push(request); return { ok: true, result: ["OK", "OK"] }; } }));
+});
+
 test("invalid JSON is rejected with a structured 400 response", async () => {
   await withAppServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/client/execute`, {
