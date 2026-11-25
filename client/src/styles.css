@@ -543,9 +543,7 @@ td.mono { font-size: 0.76rem; }
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-.header-brand { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; min-width: 0; }
-.header-brand .brand-mark { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); box-shadow: none; }
-.header-brand .brand-mark i { width: 6px; height: 6px; border-radius: 2px; }
+.header-brand { display: flex; flex: 0 0 auto; align-items: center; min-width: 0; }
 .configuration-toggle { display: grid; place-items: center; width: 32px; min-height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); box-shadow: none; }
 .configuration-toggle:hover:not(:disabled) { background: var(--surface-soft); border-color: var(--border); }
 .header-tools { display: flex; flex: 0 0 auto; flex-direction: row; align-items: center; justify-content: flex-end; gap: 12px; width: auto; margin-left: auto; }
@@ -779,7 +777,7 @@ td.mono { font-size: 0.76rem; }
 @media (max-width: 800px) {
   .raft-app { height: auto; min-height: 100dvh; overflow: visible; }
   .raft-header { flex-basis: auto; min-height: 54px; flex-wrap: nowrap; gap: 8px; padding: 8px 13px; }
-  .header-brand { flex: 0 0 auto; gap: 4px; }
+  .header-brand { flex: 0 0 auto; }
   .header-tools { flex: 0 0 auto; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; width: auto; }
   .target-context { font-size: 0.71rem; }
   .raft-header .session-copy > span:first-child { display: inline; }
@@ -806,7 +804,6 @@ td.mono { font-size: 0.76rem; }
 }
 @media (max-width: 520px) {
   .raft-header { gap: 6px; padding: 8px 10px; }
-  .header-brand .brand-mark { width: 22px; height: 22px; }
   .configuration-toggle { width: 28px; min-height: 30px; }
   .header-tools { gap: 6px; }
   .target-context { font-size: 0.67rem; }

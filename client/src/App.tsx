@@ -284,7 +284,6 @@ export function App() {
           aria-expanded={!isConfigurationCollapsed} onClick={() => setIsConfigurationCollapsed((collapsed) => !collapsed)}>
           <span aria-hidden="true">☰</span>
         </button>
-        <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
       </div>
       <div className="header-tools">
         <span className="target-context">Target <strong>{target?.id ?? "None"}</strong></span>
