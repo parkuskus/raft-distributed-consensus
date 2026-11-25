@@ -534,7 +534,6 @@ td.mono { font-size: 0.76rem; }
   background: var(--bg);
 }
 .raft-header {
-  position: relative;
   z-index: 2;
   display: flex;
   flex: 0 0 62px;
@@ -542,9 +541,8 @@ td.mono { font-size: 0.76rem; }
   gap: 14px;
   min-width: 0;
   padding: 0 20px;
-  border-bottom: 0;
+  border-bottom: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: inset 0 -1px rgba(139, 115, 85, 0.2);
 }
 .header-tools { display: flex; flex: 0 0 auto; flex-direction: row; align-items: center; justify-content: flex-end; gap: 12px; width: auto; margin-left: auto; }
 .target-context { color: var(--muted); font-size: 0.76rem; white-space: nowrap; }
@@ -562,14 +560,14 @@ td.mono { font-size: 0.76rem; }
 .inspector-collapsed .raft-layout { grid-template-columns: minmax(235px, 270px) minmax(0, 1fr) 42px; }
 .configuration-collapsed.inspector-collapsed .raft-layout { grid-template-columns: 42px minmax(0, 1fr) 42px; }
 .config-panel, .inspector-panel { position: relative; min-width: 0; overflow: visible; background: var(--surface); }
-.config-panel { border-right: 1px solid rgba(139, 115, 85, 0.2); }
+.config-panel { border-right: 1px solid var(--border); }
 .config-panel-scroll { height: 100%; min-height: 0; overflow-y: auto; padding: 20px 16px; background: var(--surface); }
 .inspector-panel-scroll { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto; background: var(--surface); }
 .config-panel.is-collapsed .config-panel-scroll, .inspector-panel.is-collapsed .inspector-panel-scroll { display: none; }
-.sidebar-edge-toggle { position: absolute; z-index: 10; top: 50%; display: grid; place-items: center; width: 28px; height: 42px; min-height: 42px; padding: 0; border: 1px solid rgba(139, 115, 85, 0.28); background: var(--surface); color: var(--accent); box-shadow: 0 1px 4px rgba(45, 42, 38, 0.08); transition: background 160ms, border-color 160ms, box-shadow 160ms, color 160ms; transform: translateY(-50%); }
-.sidebar-edge-toggle:hover:not(:disabled) { border-color: rgba(139, 115, 85, 0.45); background: var(--surface-soft); box-shadow: 0 2px 6px rgba(45, 42, 38, 0.1); }
-.sidebar-edge-toggle-left { right: -14px; border-left: 0; border-radius: 0 11px 11px 0; }
-.sidebar-edge-toggle-right { left: -14px; border-right: 0; border-radius: 11px 0 0 11px; }
+.sidebar-edge-toggle { position: absolute; z-index: 10; top: 50%; display: grid; place-items: center; width: 30px; height: 38px; min-height: 38px; padding: 0; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--accent); box-shadow: 0 3px 10px #2d2a2612; transform: translateY(-50%); }
+.sidebar-edge-toggle:hover:not(:disabled) { border-color: var(--accent-light); background: var(--surface-soft); }
+.sidebar-edge-toggle-left { right: -15px; }
+.sidebar-edge-toggle-right { left: -15px; }
 .sidebar-edge-toggle .ui-chevron { flex-basis: 14px; width: 14px; height: 14px; }
 .config-section + .config-section { margin-top: 24px; padding-top: 19px; border-top: 1px solid var(--border); }
 .section-heading { align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
@@ -638,7 +636,7 @@ td.mono { font-size: 0.76rem; }
 .legend-dot.unavailable { background: #c4a35a; }
 .legend-line { border-color: #a99a85; }
 .topology-empty { width: 100%; border-radius: 5px; }
-.inspector-panel { border-left: 1px solid rgba(139, 115, 85, 0.2); }
+.inspector-panel { border-left: 1px solid var(--border); }
 .inspector-tabs { display: flex; flex: 0 0 auto; gap: 0; padding: 0 14px; border-bottom: 1px solid var(--border); }
 .inspector-tabs button { min-height: 46px; padding: 7px 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: 0.76rem; font-weight: 600; box-shadow: none; }
 .inspector-tabs button:hover:not(:disabled) { border-color: transparent; border-bottom-color: var(--accent-light); background: transparent; }
@@ -757,8 +755,8 @@ td.mono { font-size: 0.76rem; }
   .raft-layout { grid-template-columns: minmax(220px, 250px) minmax(0, 1fr); grid-template-rows: minmax(430px, 1fr) minmax(250px, auto); }
   .config-panel { grid-row: 1 / 3; }
   .topology-stage { grid-column: 2; grid-row: 1; }
-  .inspector-panel { grid-column: 2; grid-row: 2; min-height: 250px; border-top: 1px solid rgba(139, 115, 85, 0.2); border-left: 0; }
-  .sidebar-edge-toggle-right { top: -14px; left: 50%; width: 42px; height: 28px; min-height: 28px; border-right: 1px solid rgba(139, 115, 85, 0.28); border-bottom: 0; border-radius: 11px 11px 0 0; transform: translateX(-50%); }
+  .inspector-panel { grid-column: 2; grid-row: 2; min-height: 250px; border-top: 1px solid var(--border); border-left: 0; }
+  .sidebar-edge-toggle-right { top: -15px; left: 50%; transform: translateX(-50%); }
   .inspector-panel [role="tabpanel"] { max-height: 420px; overflow: auto; }
   .inspector-panel .membership-panel .membership-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inspector-panel .membership-browser, .inspector-panel .membership-actions { grid-column: 1 / -1; }
@@ -767,17 +765,17 @@ td.mono { font-size: 0.76rem; }
   .configuration-collapsed .config-panel { grid-column: 1; grid-row: 1; }
   .inspector-collapsed .topology-stage { grid-column: 2; grid-row: 1; }
   .configuration-collapsed .topology-stage { grid-column: 2; grid-row: 1; }
-  .configuration-collapsed .inspector-panel { grid-column: 3; grid-row: 1; min-height: 0; border-top: 0; border-left: 1px solid rgba(139, 115, 85, 0.2); }
-  .configuration-collapsed .sidebar-edge-toggle-right { top: 50%; left: -14px; width: 28px; height: 42px; min-height: 42px; border-right: 0; border-bottom: 1px solid rgba(139, 115, 85, 0.28); border-radius: 11px 0 0 11px; transform: translateY(-50%); }
+  .configuration-collapsed .inspector-panel { grid-column: 3; grid-row: 1; min-height: 0; border-top: 0; border-left: 1px solid var(--border); }
+  .configuration-collapsed .sidebar-edge-toggle-right { top: 50%; left: -15px; transform: translateY(-50%); }
   .inspector-collapsed .raft-layout { grid-template-columns: minmax(220px, 250px) minmax(0, 1fr) 42px; grid-template-rows: minmax(430px, 1fr); }
   .inspector-collapsed .config-panel { grid-column: 1; grid-row: 1; }
   .inspector-collapsed .topology-stage { grid-column: 2; grid-row: 1; }
-  .inspector-collapsed .inspector-panel { grid-column: 3; grid-row: 1; min-height: 0; border-top: 0; border-left: 1px solid rgba(139, 115, 85, 0.2); }
-  .inspector-collapsed .sidebar-edge-toggle-right { top: 50%; left: -14px; width: 28px; height: 42px; min-height: 42px; border-right: 0; border-bottom: 1px solid rgba(139, 115, 85, 0.28); border-radius: 11px 0 0 11px; transform: translateY(-50%); }
+  .inspector-collapsed .inspector-panel { grid-column: 3; grid-row: 1; min-height: 0; border-top: 0; border-left: 1px solid var(--border); }
+  .inspector-collapsed .sidebar-edge-toggle-right { top: 50%; left: -15px; transform: translateY(-50%); }
   .configuration-collapsed.inspector-collapsed .raft-layout { grid-template-columns: 42px minmax(0, 1fr) 42px; grid-template-rows: minmax(430px, 1fr); }
   .configuration-collapsed.inspector-collapsed .config-panel { grid-column: 1; grid-row: 1; }
   .configuration-collapsed.inspector-collapsed .topology-stage { grid-column: 2; grid-row: 1; }
-  .configuration-collapsed.inspector-collapsed .inspector-panel { grid-column: 3; grid-row: 1; min-height: 0; border-top: 0; border-left: 1px solid rgba(139, 115, 85, 0.2); }
+  .configuration-collapsed.inspector-collapsed .inspector-panel { grid-column: 3; grid-row: 1; min-height: 0; border-top: 0; border-left: 1px solid var(--border); }
 }
 @media (max-width: 1050px) and (min-width: 801px) {
   .trace-content .history-item { grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.2fr); gap: 7px 14px; }
@@ -790,7 +788,7 @@ td.mono { font-size: 0.76rem; }
   .raft-header .session-copy > span:first-child { display: inline; }
   .raft-layout { display: flex; flex-direction: column; flex: 0 0 auto; overflow: visible; }
   .config-panel, .inspector-panel { overflow: visible; }
-  .config-panel { flex: 0 0 auto; border-right: 0; border-bottom: 1px solid rgba(139, 115, 85, 0.2); }
+  .config-panel { flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--border); }
   .config-panel-scroll { height: auto; overflow: visible; padding: 14px; }
   .inspector-panel-scroll { height: auto; overflow: visible; }
   .config-panel .console-panel .command-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -799,12 +797,12 @@ td.mono { font-size: 0.76rem; }
   .topology-panel { min-height: 580px; }
   .topology-scroll { min-height: 480px; }
   .topology-canvas { width: 760px; min-width: 760px; }
-  .inspector-panel { min-height: 260px; border-top: 1px solid rgba(139, 115, 85, 0.2); border-left: 0; }
+  .inspector-panel { min-height: 260px; border-top: 1px solid var(--border); border-left: 0; }
   .config-panel.is-collapsed, .inspector-panel.is-collapsed { flex: 0 0 42px; height: 42px; min-height: 42px; }
-  .config-panel.is-collapsed { border-bottom: 1px solid rgba(139, 115, 85, 0.2); }
-  .inspector-panel.is-collapsed { border-top: 1px solid rgba(139, 115, 85, 0.2); }
-  .sidebar-edge-toggle-left { top: auto; right: 50%; bottom: -14px; width: 42px; height: 28px; min-height: 28px; border-top: 0; border-left: 1px solid rgba(139, 115, 85, 0.28); border-radius: 0 0 11px 11px; transform: translateX(50%); }
-  .sidebar-edge-toggle-right { top: -14px; left: 50%; width: 42px; height: 28px; min-height: 28px; border-right: 1px solid rgba(139, 115, 85, 0.28); border-bottom: 0; border-radius: 11px 11px 0 0; transform: translateX(-50%); }
+  .config-panel.is-collapsed { border-bottom: 1px solid var(--border); }
+  .inspector-panel.is-collapsed { border-top: 1px solid var(--border); }
+  .sidebar-edge-toggle-left { top: auto; right: 50%; bottom: -15px; transform: translateX(50%); }
+  .sidebar-edge-toggle-right { top: -15px; left: 50%; transform: translateX(-50%); }
   .inspector-content { padding: 16px 14px; }
   .membership-panel .membership-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .membership-panel .membership-browser, .membership-panel .membership-actions { grid-column: 1 / -1; }
