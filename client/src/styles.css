@@ -1055,6 +1055,13 @@ td.mono { font-size: 0.76rem; }
 .topology-actions .topology-pause { min-height: 32px; padding: 6px 9px; border-color: var(--border); background: transparent; color: var(--muted); box-shadow: none; }
 .topology-actions .topology-pause:hover:not(:disabled) { background: var(--surface-soft); color: var(--text); }
 .cluster-monitor { display: grid; flex: 0 0 auto; gap: 7px; min-width: 0; margin: 0 0 10px; }
+.cluster-monitor-heading { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 5px; border-bottom: 1px solid var(--border); }
+.cluster-monitor-heading > strong { color: var(--text); font-size: 0.72rem; font-weight: 550; white-space: nowrap; }
+.cluster-monitor-peek { min-width: 0; overflow: hidden; color: var(--muted); font-size: 0.65rem; text-overflow: ellipsis; white-space: nowrap; }
+.cluster-monitor-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 27px; margin-left: auto; padding: 4px 6px; border-color: transparent; background: transparent; color: var(--muted); font-size: 0.64rem; box-shadow: none; }
+.cluster-monitor-toggle:hover:not(:disabled) { border-color: transparent; background: var(--surface-soft); color: var(--text); box-shadow: none; }
+.cluster-monitor-toggle .ui-chevron { width: 12px; height: 12px; }
+#cluster-monitor-details { display: grid; gap: 7px; min-width: 0; }
 .cluster-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .cluster-metric { display: grid; gap: 1px; min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
 .cluster-metric > span { color: var(--muted); font-size: 0.61rem; line-height: 1.25; }
@@ -1091,6 +1098,9 @@ td.mono { font-size: 0.76rem; }
 @media (max-width: 520px) {
   .topology-actions { width: 100%; gap: 6px; }
   .topology-actions .topology-time { margin-left: auto; }
+  .cluster-monitor-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; }
+  .cluster-monitor-peek { grid-column: 1; grid-row: 2; }
+  .cluster-monitor-toggle { grid-column: 2; grid-row: 1 / 3; }
   .cluster-summary { gap: 5px; }
   .cluster-metric { padding: 6px 7px; }
   .node-status-list { grid-template-columns: minmax(0, 1fr); }

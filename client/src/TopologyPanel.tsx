@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { NodeStatusResponse } from "@raft/shared";
 import { executeCall, nodeStatusCall, type NodeEndpoint } from "./lib/raft-client";
 import { classifyProbe, formatHeartbeat, formatRole, type ProbeObservation, type QuorumObservation, type TopologySnapshot } from "./lib/topology";
+import { ChevronIcon } from "./ChevronIcon";
 
 type Props = {
   nodes: NodeEndpoint[];
@@ -66,6 +67,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
   const [snapshot, setSnapshot] = useState<TopologySnapshot | null>(null);
   const [scanning, setScanning] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [isMonitorCollapsed, setIsMonitorCollapsed] = useState(false);
   const [mapView, setMapViewState] = useState(INITIAL_MAP_VIEW);
   const [isPanning, setIsPanning] = useState(false);
   const [isDraggingNode, setIsDraggingNode] = useState(false);
@@ -409,34 +411,45 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
     </div>
     {nodes.length === 0 ? <p className="topology-empty">Add a valid node address to draw the map.</p> : <>
       <section className="cluster-monitor" aria-label="Live cluster status">
-        <div className="cluster-summary">
-          <div className="cluster-metric"><span>Leader</span><strong>{leaderLabel}</strong></div>
-          <div className={`cluster-metric quorum-${current?.quorum ?? "unknown"}`}><span>Quorum</span><strong>{quorumLabel}</strong></div>
-          <div className="cluster-metric"><span>Addresses responding</span><strong>{current ? `${onlineCount} / ${nodes.length}` : "—"}</strong></div>
-          <div className="cluster-metric"><span>Highest term · voting config</span>
-            <strong>{observedTerm === undefined || observedTerm < 0 ? "—" : observedTerm} · {votingConfigLabel}</strong></div>
+        <div className="cluster-monitor-heading">
+          <strong>Cluster status</strong>
+          {isMonitorCollapsed && <span className="cluster-monitor-peek">{leaderLabel} · Quorum {quorumLabel}</span>}
+          <button type="button" className="cluster-monitor-toggle" aria-expanded={!isMonitorCollapsed}
+            aria-controls="cluster-monitor-details" onClick={() => setIsMonitorCollapsed((collapsed) => !collapsed)}>
+            {isMonitorCollapsed ? "Show status" : "Hide status"}
+            <ChevronIcon direction={isMonitorCollapsed ? "down" : "up"} />
+          </button>
         </div>
-        {current ? <ul className="node-status-list" aria-label="Per-node live status">
-          {nodes.map((node, index) => {
-            const status = current.statuses[index];
-            const observation = current.observations[index];
-            const latency = current.latencies[index];
-            const role = status ? formatRole(status.role) : observation.kind === "failed" ? "Unreachable"
-              : observation.kind === "leader" ? "Leader" : observation.kind === "not-leader" ? "Follower"
-                : observation.kind === "candidate" ? "Candidate" : observation.kind === "learner" ? "Learner"
-                  : "Reachable";
-            const detail = status ? `Term ${status.term} · Commit #${status.commitIndex} / Log #${status.lastLogIndex}` : observation.detail;
-            return <li key={`${node.id}-${index}`} className={`node-status-card ${observation.kind}`}>
-              <div className="node-status-heading">
-                <span className={`node-status-dot ${observation.kind}`} aria-hidden="true" />
-                <strong>{node.id}</strong><span className="node-status-role">{role}</span>
-                {latency !== null && <span className="node-status-latency">{latency} ms</span>}
-              </div>
-              <p>{detail}</p>
-              {status && <p>{formatHeartbeat(status)} · Snapshot #{status.snapshotIndex}</p>}
-            </li>;
-          })}
-        </ul> : <p className="cluster-monitor-empty">{scanning ? "Checking node status…" : "Run a status check to see each node."}</p>}
+        <div id="cluster-monitor-details" hidden={isMonitorCollapsed}>
+          <div className="cluster-summary">
+            <div className="cluster-metric"><span>Leader</span><strong>{leaderLabel}</strong></div>
+            <div className={`cluster-metric quorum-${current?.quorum ?? "unknown"}`}><span>Quorum</span><strong>{quorumLabel}</strong></div>
+            <div className="cluster-metric"><span>Addresses responding</span><strong>{current ? `${onlineCount} / ${nodes.length}` : "—"}</strong></div>
+            <div className="cluster-metric"><span>Highest term · voting config</span>
+              <strong>{observedTerm === undefined || observedTerm < 0 ? "—" : observedTerm} · {votingConfigLabel}</strong></div>
+          </div>
+          {current ? <ul className="node-status-list" aria-label="Per-node live status">
+            {nodes.map((node, index) => {
+              const status = current.statuses[index];
+              const observation = current.observations[index];
+              const latency = current.latencies[index];
+              const role = status ? formatRole(status.role) : observation.kind === "failed" ? "Unreachable"
+                : observation.kind === "leader" ? "Leader" : observation.kind === "not-leader" ? "Follower"
+                  : observation.kind === "candidate" ? "Candidate" : observation.kind === "learner" ? "Learner"
+                    : "Reachable";
+              const detail = status ? `Term ${status.term} · Commit #${status.commitIndex} / Log #${status.lastLogIndex}` : observation.detail;
+              return <li key={`${node.id}-${index}`} className={`node-status-card ${observation.kind}`}>
+                <div className="node-status-heading">
+                  <span className={`node-status-dot ${observation.kind}`} aria-hidden="true" />
+                  <strong>{node.id}</strong><span className="node-status-role">{role}</span>
+                  {latency !== null && <span className="node-status-latency">{latency} ms</span>}
+                </div>
+                <p>{detail}</p>
+                {status && <p>{formatHeartbeat(status)} · Snapshot #{status.snapshotIndex}</p>}
+              </li>;
+            })}
+          </ul> : <p className="cluster-monitor-empty">{scanning ? "Checking node status…" : "Run a status check to see each node."}</p>}
+        </div>
       </section>
       <div className={`topology-scroll${isPanning ? " is-panning" : ""}${isDraggingNode ? " is-dragging-node" : ""}`} role="region" tabIndex={0}
         aria-label="Cluster map. Drag empty space to move. Scroll or pinch to zoom."
