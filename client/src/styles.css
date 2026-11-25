@@ -199,11 +199,17 @@ button.ghost:hover:not(:disabled), button.text-button:hover:not(:disabled) { bac
 .line-form input { min-height: 34px; padding: 4px 0; border: 0; background: transparent; font-family: var(--mono); font-size: 0.82rem; outline: none; }
 .line-form input:focus-visible { outline: none; }
 .line-command { display: grid; gap: 9px; }
-.line-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.line-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: stretch; }
 .line-actions .custom-select-label { font-size: 0.68rem; }
-.line-actions .custom-select-trigger { min-height: 35px; font-size: 0.71rem; }
-.line-actions .custom-select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.line-run { min-width: 58px; min-height: 35px; padding: 7px 14px; border-radius: 5px; font-size: 0.75rem; box-shadow: none; }
+.line-actions .custom-select-trigger { align-items: center; min-height: 38px; height: auto; padding: 7px 9px; font-size: 0.71rem; }
+.line-actions .custom-select-trigger > span:first-child { display: block; flex: 1 1 auto; min-width: 0; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; white-space: normal; font-family: var(--mono); font-size: 0.67rem; line-height: 1.35; }
+.line-actions .custom-select-menu { width: 100%; max-width: 100%; max-height: min(360px, 55dvh); }
+.line-actions .custom-select-option { align-items: flex-start; gap: 8px; min-height: 0; padding: 8px; }
+.line-actions .custom-select-option-copy { flex: 1 1 auto; overflow-wrap: anywhere; }
+.line-actions .custom-select-option-copy strong { display: block; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.68rem; line-height: 1.35; }
+.line-actions .custom-select-option-copy small { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.line-actions .custom-select-check { margin-top: 2px; }
+.line-run { width: 100%; min-height: 35px; padding: 7px 12px; border-radius: 5px; font-size: 0.75rem; box-shadow: none; }
 .prompt-symbol { color: var(--accent); font: 500 1rem var(--mono); line-height: 1; }
 .busy-label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 0.78rem; }
 .spinner { width: 12px; height: 12px; border: 2px solid var(--accent-light); border-top-color: var(--accent); border-radius: 50%; animation: spin 650ms linear infinite; }
@@ -584,8 +590,6 @@ td.mono { font-size: 0.76rem; }
 .console-divider::after { background: var(--border); }
 .line-form { grid-template-columns: auto minmax(0, 1fr); gap: 5px; padding: 3px 8px; border-radius: 5px; background: var(--surface-soft); }
 .line-form input { min-height: 30px; font-size: 0.68rem; }
-.line-actions { gap: 7px; }
-.line-run { min-height: 35px; padding: 7px 12px; }
 .prompt-symbol { font-size: 0.8rem; }
 .pending { align-items: flex-start; flex-direction: column; gap: 8px; margin-top: 11px; padding: 10px; border-radius: 5px; }
 .pending p { font-size: 0.7rem; }
