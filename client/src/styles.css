@@ -631,20 +631,15 @@ td.mono { font-size: 0.76rem; }
 .topology-node.error .topology-node-ring { fill: #fffaf8; stroke: #ad756e; }
 .topology-node.selected .topology-node-ring { stroke: var(--accent); stroke-width: 3.5; }
 .topology-node-name { fill: #2d2a26; font-size: 15px; font-weight: 600; }
-.topology-node-halo { fill: #efe2c9; stroke: #d2bc94; stroke-width: 1.5; }
 .topology-node-server-row { fill: #d4c2a1; stroke: #a88e65; stroke-width: 1.2; }
 .topology-node-server-port { fill: #715a37; }
 .topology-node-server-line { fill: none; stroke: #8a714c; stroke-width: 1.5; stroke-linecap: round; }
 .topology-leader-crown { fill: #d6b56e; stroke: #8d6d36; stroke-width: 1.4; stroke-linejoin: round; filter: drop-shadow(0 2px 2px #4b391f45); }
-.topology-node.leader .topology-node-halo { fill: #e3eddb; stroke: #b4c9a8; }
 .topology-node.leader .topology-node-server-row { fill: #bed1b5; stroke: #6f8d65; }
 .topology-node.leader .topology-node-server-port { fill: #486b42; }
 .topology-node.leader .topology-node-server-line { stroke: #66835d; }
-.topology-node.not-leader .topology-node-halo { fill: #efe5d3; stroke: #ddcbaa; }
-.topology-node.no-quorum .topology-node-halo, .topology-node.failed .topology-node-halo { fill: #f1e2bd; stroke: #d3b773; }
 .topology-node.no-quorum .topology-node-server-row, .topology-node.failed .topology-node-server-row { fill: #e4cf9d; stroke: #a98a4e; }
 .topology-node.no-quorum .topology-node-server-port, .topology-node.failed .topology-node-server-port { fill: #795a25; }
-.topology-node.error .topology-node-halo { fill: #f1deda; stroke: #d8b4ad; }
 .topology-node.error .topology-node-server-row { fill: #e2c3bc; stroke: #ac7770; }
 .topology-node.error .topology-node-server-port { fill: #824e49; }
 .topology-legend { gap: 7px 15px; margin: 10px 0 0; font-size: 0.68rem; }

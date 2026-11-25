@@ -114,7 +114,6 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
               }}>
               <title>{node.id}</title>
               <circle className="topology-node-ring" cx="0" cy="0" r="45" />
-              <circle className="topology-node-halo" cx="0" cy="0" r="34" />
               <g className="topology-node-server" aria-hidden="true">
                 <rect className="topology-node-server-row" x="-23" y="-22" width="46" height="12" rx="4" />
                 <rect className="topology-node-server-row" x="-23" y="-5" width="46" height="12" rx="4" />
