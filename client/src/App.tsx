@@ -24,7 +24,7 @@ import { TopologyPanel } from "./TopologyPanel";
 import { CustomSelect } from "./CustomSelect";
 import { ChevronIcon } from "./ChevronIcon";
 import { ConfirmDialog } from "./ConfirmDialog";
-import type { ProbeObservation, TopologySnapshot } from "./lib/topology";
+import { formatHeartbeat, formatRole, type ProbeObservation, type TopologySnapshot } from "./lib/topology";
 
 type HistoryItem = {
   id: number;
@@ -189,6 +189,9 @@ export function App() {
   const selectedProbe: ProbeObservation | undefined = target
     ? currentProbe?.observations[validNodes.findIndex((node) => node.id === target.id)]
     : undefined;
+  const selectedStatus = target
+    ? currentProbe?.statuses[validNodes.findIndex((node) => node.id === target.id)] ?? null
+    : null;
   const visibleHistory = history.filter((item) => historyFilter === "all" ||
     (historyFilter === "ok" ? item.status === "ok" : item.status !== "ok"));
   const visibleLog = logView?.log.filter((entry) => {
@@ -476,10 +479,19 @@ export function App() {
                 <div><dt>Probe status</dt><dd className={`probe-state ${selectedProbe?.kind ?? "unchecked"}`}>
                   {selectedProbe?.kind === "leader" ? "Leader · quorum confirmed" :
                     selectedProbe?.kind === "not-leader" ? `Follower${selectedProbe.leaderHint ? ` · Leader ${selectedProbe.leaderHint}` : ""}` :
+                    selectedProbe?.kind === "candidate" ? "Candidate · election in progress" :
+                    selectedProbe?.kind === "learner" ? "Learner · catching up" :
                     selectedProbe?.kind === "no-quorum" ? "Leader replied without quorum" :
+                    selectedProbe?.kind === "quorum-unknown" ? "Leader reachable · quorum unconfirmed" :
                     selectedProbe?.kind === "failed" ? "No response" :
                     selectedProbe?.kind === "error" ? "Probe returned an error" : "Not checked yet"}
                 </dd></div>
+                {selectedStatus && <>
+                  <div><dt>Raft role</dt><dd>{formatRole(selectedStatus.role)}</dd></div>
+                  <div><dt>Term · committed</dt><dd className="mono">{selectedStatus.term} · #{selectedStatus.commitIndex}</dd></div>
+                  <div><dt>Last heartbeat</dt><dd>{formatHeartbeat(selectedStatus)}</dd></div>
+                  <div><dt>Snapshot</dt><dd className="mono">#{selectedStatus.snapshotIndex} · term {selectedStatus.snapshotTerm}</dd></div>
+                </>}
               </dl>
               {selectedProbe?.detail && <p className="inspector-note">
                 {selectedProbe.detail === "unreachable" ? "Unreachable" : selectedProbe.detail}

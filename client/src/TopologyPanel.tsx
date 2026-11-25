@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { executeCall, type NodeEndpoint } from "./lib/raft-client";
-import { classifyProbe, type ProbeObservation, type TopologySnapshot } from "./lib/topology";
+import type { NodeStatusResponse } from "@raft/shared";
+import { executeCall, nodeStatusCall, type NodeEndpoint } from "./lib/raft-client";
+import { classifyProbe, formatHeartbeat, formatRole, type ProbeObservation, type QuorumObservation, type TopologySnapshot } from "./lib/topology";
 
 type Props = {
   nodes: NodeEndpoint[];
@@ -16,6 +17,7 @@ const COLUMN_GAP = 310;
 const ROW_GAP = 156;
 const MIN_MAP_SCALE = 0.06;
 const MAX_MAP_SCALE = 3.25;
+const MONITOR_INTERVAL_MS = 5000;
 
 type MapView = { scale: number; x: number; y: number };
 type Point = { x: number; y: number };
@@ -63,6 +65,7 @@ const shorten = (value: string, max: number) =>
 export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props) {
   const [snapshot, setSnapshot] = useState<TopologySnapshot | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const [mapView, setMapViewState] = useState(INITIAL_MAP_VIEW);
   const [isPanning, setIsPanning] = useState(false);
   const [isDraggingNode, setIsDraggingNode] = useState(false);
@@ -76,6 +79,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
   const gesture = useRef<MapGesture>(null);
   const nodeDrag = useRef<NodeDrag | null>(null);
   const suppressNodeClick = useRef(false);
+  const scanRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const addresses = JSON.stringify(nodes.map(({ id, url }) => [id, url]));
   const current = snapshot?.addresses === addresses ? snapshot : null;
   const canvasWidth = 960;
@@ -288,9 +292,56 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
     inFlight.current = true;
     setScanning(true);
     try {
-      const call = executeCall({ command: "ping", args: [], clientId: crypto.randomUUID(), seq: 1 });
-      const observations = await Promise.all(nodes.map(async (node) => classifyProbe(await call(node))));
-      const nextSnapshot = { addresses, checkedAt: new Date().toLocaleTimeString(), observations };
+      const inspect = async (node: NodeEndpoint): Promise<{
+        status: NodeStatusResponse | null;
+        observation: ProbeObservation;
+        latencyMs: number;
+      }> => {
+        const startedAt = performance.now();
+        const statusResult = await nodeStatusCall()(node);
+        const latencyMs = Math.round(performance.now() - startedAt);
+        if (!statusResult.ok) {
+          // Older servers can still be probed for reachability and their Leader hint.
+          if (statusResult.reason.startsWith("invalid response")) {
+            const legacyProbe = await executeCall({ command: "ping", args: [], clientId: crypto.randomUUID(), seq: 1 })(node);
+            return { status: null, observation: classifyProbe(legacyProbe), latencyMs };
+          }
+          return { status: null, observation: { kind: "failed", detail: statusResult.reason } as ProbeObservation, latencyMs };
+        }
+
+        const status = statusResult.value;
+        if (status.role === "LEADER") {
+          const probe = await executeCall({ command: "ping", args: [], clientId: crypto.randomUUID(), seq: 1 })(node);
+          const result = classifyProbe(probe);
+          const observation = !probe.ok
+            ? { kind: "quorum-unknown" as const, detail: `Leader reachable · quorum check ${probe.reason}` }
+            : result;
+          return { status, observation, latencyMs };
+        }
+        if (status.role === "FOLLOWER") return {
+          status,
+          observation: { kind: "not-leader", detail: status.leader ? `Leader hint: ${status.leader.id}` : "Leader not known", leaderHint: status.leader?.id },
+          latencyMs,
+        };
+        if (status.role === "CANDIDATE") return {
+          status, observation: { kind: "candidate", detail: "Election in progress" }, latencyMs,
+        };
+        return { status, observation: { kind: "learner", detail: "Catching up as a learner" }, latencyMs };
+      };
+      const results = await Promise.all(nodes.map(inspect));
+      const observations = results.map(({ observation }) => observation);
+      const statuses = results.map(({ status }) => status);
+      const latencies = results.map(({ latencyMs }) => latencyMs);
+      const reportedLeaders = statuses.flatMap((status, index) =>
+        status?.role === "LEADER" || observations[index].kind === "leader" || observations[index].kind === "no-quorum"
+          ? [index] : []);
+      const quorum: QuorumObservation = reportedLeaders.some((index) => observations[index].kind === "leader")
+        ? "confirmed"
+        : reportedLeaders.some((index) => observations[index].kind === "no-quorum")
+          ? "unavailable"
+          : reportedLeaders.length > 0 || observations.some((observation) => observation.leaderHint)
+            ? "unknown" : "no-leader";
+      const nextSnapshot = { addresses, checkedAt: new Date().toLocaleTimeString(), observations, statuses, latencies, quorum };
       setSnapshot(nextSnapshot);
       onSnapshot?.(nextSnapshot);
     } finally {
@@ -298,6 +349,14 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
       setScanning(false);
     }
   };
+  scanRef.current = scan;
+
+  useEffect(() => {
+    if (!autoRefresh || nodes.length === 0) return;
+    void scanRef.current();
+    const timer = window.setInterval(() => void scanRef.current(), MONITOR_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [addresses, autoRefresh, nodes.length]);
 
   const links = current?.observations.flatMap((observation, index) => {
     if (observation.kind !== "not-leader" || !observation.leaderHint) return [];
@@ -306,18 +365,79 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
     return [{ from: index, to: matches[0] }];
   }) ?? [];
 
+  const leaderIndexes = current ? current.statuses.flatMap((status, index) =>
+    status?.role === "LEADER" || current.observations[index].kind === "leader" || current.observations[index].kind === "no-quorum"
+      ? [index] : []) : [];
+  const confirmedLeaderIndex = leaderIndexes.find((index) => current?.observations[index].kind === "leader");
+  const visibleLeaderIndex = confirmedLeaderIndex ?? leaderIndexes[0];
+  const hintedLeader = current?.statuses.find((status) => status?.leader)?.leader ?? null;
+  const representativeStatus = current
+    ? (visibleLeaderIndex === undefined ? current.statuses.find((status) => status !== null) : current.statuses[visibleLeaderIndex]) ?? null
+    : null;
+  const leaderLabel = visibleLeaderIndex !== undefined
+    ? `${nodes[visibleLeaderIndex]?.id ?? "Unknown"}${current?.observations[visibleLeaderIndex].kind === "leader" ? "" : " · quorum unconfirmed"}`
+    : hintedLeader ? `${hintedLeader.id} · outside address list`
+      : current?.statuses.some((status) => status?.role === "CANDIDATE") ? "Election in progress"
+        : current ? "Not detected" : scanning ? "Checking…" : "Waiting for status";
+  const onlineCount = current ? current.statuses.reduce((count, status, index) =>
+    count + (status !== null || current.observations[index].kind !== "failed" ? 1 : 0), 0) : 0;
+  const observedTerm = current?.statuses.reduce((highest, status) => status ? Math.max(highest, status.term) : highest, -1);
+  const quorumLabel = current?.quorum === "confirmed" ? "Available"
+    : current?.quorum === "unavailable" ? "Unavailable"
+      : current?.quorum === "no-leader" ? current.statuses.some((status) => status?.role === "CANDIDATE")
+        ? "Election in progress" : "No Leader"
+        : scanning ? "Checking…" : "Unknown";
+  const votingConfigLabel = representativeStatus?.configuration.phase === "joint"
+    ? `Joint · ${representativeStatus.configuration.oldVoters.length} → ${representativeStatus.configuration.newVoters.length}`
+    : representativeStatus ? `${representativeStatus.configuration.voters.length} voters` : "Unknown";
+
   const idPrefix = "map";
 
   return <section className="topology-panel" id="topology" aria-labelledby="topology-title">
     <div className="panel-heading">
       <div><h2 id="topology-title">Cluster topology</h2><p>Click to target · Drag nodes to arrange · Drag empty space to pan · Scroll or pinch to zoom.</p></div>
       <div className="topology-actions">
-        {current && <span className="topology-time" role="status">Checked {current.checkedAt}</span>}
+        <span className={`topology-live-indicator${autoRefresh ? " active" : " paused"}`}>
+          <i aria-hidden="true" />{autoRefresh ? "Live · 5 sec" : "Updates paused"}
+        </span>
+        {current && <span className="topology-time">Checked {current.checkedAt}</span>}
+        <button type="button" className="topology-pause" aria-pressed={!autoRefresh}
+          onClick={() => setAutoRefresh((enabled) => !enabled)}>{autoRefresh ? "Pause" : "Resume"}</button>
         <button type="button" className="primary" disabled={scanning || nodes.length === 0}
-          onClick={() => void scan()}>{scanning ? "Scanning…" : current ? "Refresh" : "Scan nodes"}</button>
+          onClick={() => void scan()}>{scanning ? "Updating…" : current ? "Refresh status" : "Check status"}</button>
       </div>
     </div>
     {nodes.length === 0 ? <p className="topology-empty">Add a valid node address to draw the map.</p> : <>
+      <section className="cluster-monitor" aria-label="Live cluster status">
+        <div className="cluster-summary">
+          <div className="cluster-metric"><span>Leader</span><strong>{leaderLabel}</strong></div>
+          <div className={`cluster-metric quorum-${current?.quorum ?? "unknown"}`}><span>Quorum</span><strong>{quorumLabel}</strong></div>
+          <div className="cluster-metric"><span>Addresses responding</span><strong>{current ? `${onlineCount} / ${nodes.length}` : "—"}</strong></div>
+          <div className="cluster-metric"><span>Highest term · voting config</span>
+            <strong>{observedTerm === undefined || observedTerm < 0 ? "—" : observedTerm} · {votingConfigLabel}</strong></div>
+        </div>
+        {current ? <ul className="node-status-list" aria-label="Per-node live status">
+          {nodes.map((node, index) => {
+            const status = current.statuses[index];
+            const observation = current.observations[index];
+            const latency = current.latencies[index];
+            const role = status ? formatRole(status.role) : observation.kind === "failed" ? "Unreachable"
+              : observation.kind === "leader" ? "Leader" : observation.kind === "not-leader" ? "Follower"
+                : observation.kind === "candidate" ? "Candidate" : observation.kind === "learner" ? "Learner"
+                  : "Reachable";
+            const detail = status ? `Term ${status.term} · Commit #${status.commitIndex} / Log #${status.lastLogIndex}` : observation.detail;
+            return <li key={`${node.id}-${index}`} className={`node-status-card ${observation.kind}`}>
+              <div className="node-status-heading">
+                <span className={`node-status-dot ${observation.kind}`} aria-hidden="true" />
+                <strong>{node.id}</strong><span className="node-status-role">{role}</span>
+                {latency !== null && <span className="node-status-latency">{latency} ms</span>}
+              </div>
+              <p>{detail}</p>
+              {status && <p>{formatHeartbeat(status)} · Snapshot #{status.snapshotIndex}</p>}
+            </li>;
+          })}
+        </ul> : <p className="cluster-monitor-empty">{scanning ? "Checking node status…" : "Run a status check to see each node."}</p>}
+      </section>
       <div className={`topology-scroll${isPanning ? " is-panning" : ""}${isDraggingNode ? " is-dragging-node" : ""}`} role="region" tabIndex={0}
         aria-label="Cluster map. Drag empty space to move. Scroll or pinch to zoom."
         onWheel={handleWheel} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
@@ -357,11 +477,15 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
             })}
             {nodes.map((node, index) => {
               const observation = current?.observations[index];
+              const status = current?.statuses[index];
               const selected = selectedId === node.id;
               const point = nodePositions[index] ?? position(index, nodes.length);
+              const nodeDescription = status
+                ? `${formatRole(status.role)}, term ${status.term}, commit index ${status.commitIndex}, ${formatHeartbeat(status)}`
+                : observation?.detail ?? "Not checked";
               return <g key={`${index}-${node.id}`} className={`topology-node ${observation?.kind ?? "unchecked"}${selected ? " selected" : ""}`}
                 transform={`translate(${point.x} ${point.y})`} role="button" tabIndex={0}
-                aria-pressed={selected} aria-label={`Click to target or drag to reposition ${node.id} at ${node.url}. ${observation?.detail ?? "Not checked"}`}
+                aria-pressed={selected} aria-label={`Click to target or drag to reposition ${node.id} at ${node.url}. ${nodeDescription}`}
                 onPointerDown={(event) => handleNodePointerDown(event, index)}
                 onPointerMove={handleNodePointerMove} onPointerUp={handleNodePointerEnd}
                 onPointerCancel={handleNodePointerEnd}
@@ -379,7 +503,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
                     onSelect(node.id);
                   }
                 }}>
-                <title>{node.id}</title>
+                <title>{`${node.id} · ${nodeDescription}`}</title>
                 <circle className="topology-node-ring" cx="0" cy="0" r="45" />
                 <g className="topology-node-server" aria-hidden="true">
                   <rect className="topology-node-server-row" x="-23" y="-22" width="46" height="12" rx="4" />
@@ -401,7 +525,9 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
       <div className="topology-legend">
         <span><i className="legend-dot leader" /> PONG: Leader with quorum</span>
         <span><i className="legend-dot not-leader" /> Not Leader reply</span>
-        <span><i className="legend-dot unavailable" /> No response / no quorum</span>
+        <span><i className="legend-dot candidate" /> Candidate</span>
+        <span><i className="legend-dot learner" /> Learner</span>
+        <span><i className="legend-dot unavailable" /> Unavailable / no quorum</span>
         <span><i className="legend-line" /> Arrow: reported Leader hint</span>
       </div>
     </>}

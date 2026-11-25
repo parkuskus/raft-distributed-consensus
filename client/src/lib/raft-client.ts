@@ -1,5 +1,6 @@
 import {
   isExecuteResponse,
+  isNodeStatusResponse,
   isRequestLogResponse,
   isClusterChangeResponse,
   type ClusterChangeResponse,
@@ -7,6 +8,7 @@ import {
   type ExecuteRequest,
   type ExecuteResponse,
   type NodeAddress,
+  type NodeStatusResponse,
   type RequestLogResponse,
 } from "@raft/shared";
 
@@ -114,6 +116,9 @@ export const executeCall = (request: ExecuteRequest) =>
 
 export const requestLogCall = () =>
   httpCall<RequestLogResponse>("GET", "/client/request-log", undefined, isRequestLogResponse);
+
+export const nodeStatusCall = () =>
+  httpCall<NodeStatusResponse>("GET", "/client/status", undefined, isNodeStatusResponse, 3500);
 
 export type MembershipOperation = "add" | "remove";
 export const membershipCall = (operation: MembershipOperation, address: NodeAddress) =>
