@@ -481,12 +481,25 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
           <g transform={`translate(${mapView.x} ${mapView.y}) scale(${mapView.scale})`}>
             <rect x="-1000000" y="-1000000" width="2000000" height="2000000"
               fill={`url(#topology-grid-${idPrefix})`} />
-            {links.map(({ from, to }) => {
+            {links.map(({ from, to }, edgeIndex) => {
               const fromPoint = nodePositions[from] ?? position(from, nodes.length);
               const toPoint = nodePositions[to] ?? position(to, nodes.length);
               if (distanceBetween(fromPoint, toPoint) < 1) return null;
-              return <line key={`${from}-${to}`} className="topology-link"
-                {...lineBetween(fromPoint, toPoint)} markerEnd={`url(#topology-arrow-${idPrefix})`} />;
+              const edge = lineBetween(fromPoint, toPoint);
+              const edgeDelay = (edgeIndex % 4) * 0.17;
+              return <g key={`${from}-${to}`}>
+                <line className="topology-link" {...edge} markerEnd={`url(#topology-arrow-${idPrefix})`} />
+                <g className="topology-packet topology-packet-request" aria-hidden="true" pointerEvents="none">
+                  <rect x="-6" y="-4" width="12" height="8" rx="3" />
+                  <path d="M-3 -1.5 0 1 3 -1.5" />
+                  <animateMotion dur="1.8s" begin={`${edgeDelay}s`} repeatCount="indefinite" calcMode="linear"
+                    path={`M ${edge.x2} ${edge.y2} L ${edge.x1} ${edge.y1}`} />
+                </g>
+                <circle className="topology-packet topology-packet-ack" r="3.5" aria-hidden="true" pointerEvents="none">
+                  <animateMotion dur="1.8s" begin={`${edgeDelay + 0.9}s`} repeatCount="indefinite" calcMode="linear"
+                    path={`M ${edge.x1} ${edge.y1} L ${edge.x2} ${edge.y2}`} />
+                </circle>
+              </g>;
             })}
             {nodes.map((node, index) => {
               const observation = current?.observations[index];
@@ -541,6 +554,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
         <span><i className="legend-dot candidate" /> Candidate</span>
         <span><i className="legend-dot learner" /> Learner</span>
         <span><i className="legend-dot unavailable" /> Unavailable / no quorum</span>
+        <span><i className="legend-packet" /> Moving packet: heartbeat / ACK</span>
         <span><i className="legend-line" /> Arrow: reported Leader hint</span>
       </div>
     </>}

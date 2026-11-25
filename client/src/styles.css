@@ -1090,6 +1090,12 @@ td.mono { font-size: 0.76rem; }
 .topology-node.learner .topology-node-ring { fill: #f7fbfc; stroke: #7f98a4; }
 .topology-node.quorum-unknown .topology-node-ring { fill: #fffcf6; stroke: #b59a69; }
 .legend-dot.candidate, .legend-dot.learner { display: inline-block; }
+.topology-packet { pointer-events: none; }
+.topology-packet-request { filter: drop-shadow(0 1px 2px #4a3d2c38); }
+.topology-packet-request rect { fill: #f5ead3; stroke: #8b7355; stroke-width: 1.25; }
+.topology-packet-request path { fill: none; stroke: #8b7355; stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
+.topology-packet-ack { fill: #fffefd; stroke: #a7967e; stroke-width: 2; filter: drop-shadow(0 1px 2px #4a3d2c30); }
+.legend-packet { display: inline-block; width: 12px; height: 8px; border: 1px solid #8b7355; border-radius: 3px; background: #f5ead3; box-shadow: 0 1px 2px #4a3d2c30; }
 
 @media (max-width: 800px) {
   .cluster-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1110,4 +1116,7 @@ td.mono { font-size: 0.76rem; }
   .topology-actions .topology-time { order: 3; width: 100%; margin-left: 0; }
   .topology-actions .primary { margin-left: auto; }
   .cluster-metric > strong { font-size: 0.67rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topology-packet { display: none; }
 }
