@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import type { ExecuteResponse, LogEntry, RequestLogResponse } from "@raft/shared";
 import {
   COMMANDS,
@@ -44,6 +44,9 @@ type UiSettings = { packetMotion: boolean; packetSpeed: number; statusRefreshSec
 
 const SETTINGS_STORAGE_KEY = "raft-ui-settings";
 const DEFAULT_UI_SETTINGS: UiSettings = { packetMotion: true, packetSpeed: 1, statusRefreshSeconds: 5 };
+const SIDEBAR_LAYOUT_STORAGE_KEY = "raft-sidebar-layout";
+type SidebarSizes = { left: number; right: number };
+const DEFAULT_SIDEBAR_SIZES: SidebarSizes = { left: 260, right: 310 };
 
 const commandTemplates = [
   { value: "", label: "Choose a template", detail: "Fill the command line" },
@@ -87,6 +90,22 @@ function loadUiSettings(storage: Storage | null): UiSettings {
     };
   } catch {
     return DEFAULT_UI_SETTINGS;
+  }
+}
+
+function loadSidebarSizes(storage: Storage | null): SidebarSizes {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(SIDEBAR_LAYOUT_STORAGE_KEY) ?? "null");
+    if (typeof parsed !== "object" || parsed === null) return DEFAULT_SIDEBAR_SIZES;
+    const saved = parsed as Partial<SidebarSizes>;
+    const left = Number(saved.left);
+    const right = Number(saved.right);
+    return {
+      left: Number.isFinite(left) ? Math.min(340, Math.max(220, left)) : DEFAULT_SIDEBAR_SIZES.left,
+      right: Number.isFinite(right) ? Math.min(360, Math.max(260, right)) : DEFAULT_SIDEBAR_SIZES.right,
+    };
+  } catch {
+    return DEFAULT_SIDEBAR_SIZES;
   }
 }
 
@@ -208,8 +227,11 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const [uiSettings, setUiSettings] = useState(() => loadUiSettings(safeStorage("local")));
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [sidebarSizes, setSidebarSizes] = useState(() => loadSidebarSizes(safeStorage("local")));
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const settingsAnchor = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
+  const sidebarResize = useRef<{ side: "left" | "right"; pointerId: number; startX: number; startWidth: number } | null>(null);
   const lineInput = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
 
@@ -218,6 +240,15 @@ export function App() {
       safeStorage("local")?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(uiSettings));
     } catch { /* Keep the current settings for this session if storage is unavailable. */ }
   }, [uiSettings]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        safeStorage("local")?.setItem(SIDEBAR_LAYOUT_STORAGE_KEY, JSON.stringify(sidebarSizes));
+      } catch { /* Keep the current widths for this session if storage is unavailable. */ }
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [sidebarSizes]);
 
   useEffect(() => {
     if (!isSettingsOpen) return;
@@ -385,6 +416,51 @@ export function App() {
     setUiSettings((settings) => ({ ...settings, ...patch }));
   };
 
+  const resizeSidebar = (side: "left" | "right", width: number) => {
+    const minimum = side === "left" ? 220 : 260;
+    const maximum = side === "left" ? 340 : 360;
+    const layoutWidth = document.querySelector(".raft-layout")?.clientWidth ?? window.innerWidth;
+    const otherWidth = side === "left" ? sidebarSizes.right : sidebarSizes.left;
+    const availableMaximum = Math.max(minimum, layoutWidth - otherWidth - 360);
+    const nextWidth = Math.max(minimum, Math.min(maximum, availableMaximum, width));
+    setSidebarSizes((current) => current[side] === nextWidth ? current : { ...current, [side]: nextWidth });
+  };
+
+  const handleSidebarResizeStart = (side: "left" | "right", event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    sidebarResize.current = {
+      side,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: sidebarSizes[side],
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsResizingSidebar(true);
+    event.preventDefault();
+  };
+
+  const handleSidebarResizeMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const active = sidebarResize.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    const delta = event.clientX - active.startX;
+    resizeSidebar(active.side, active.startWidth + (active.side === "left" ? delta : -delta));
+  };
+
+  const handleSidebarResizeEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (sidebarResize.current?.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    sidebarResize.current = null;
+    setIsResizingSidebar(false);
+  };
+
+  const handleSidebarResizeKeyDown = (side: "left" | "right", event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const physicalDirection = event.key === "ArrowRight" ? 1 : -1;
+    const widthDirection = side === "left" ? physicalDirection : -physicalDirection;
+    resizeSidebar(side, sidebarSizes[side] + widthDirection * (event.shiftKey ? 24 : 12));
+  };
+
   const confirmAddressAction = () => {
     if (!confirmation) return;
     if (confirmation.kind === "remove-address") {
@@ -398,8 +474,14 @@ export function App() {
     setConfirmation(null);
   };
 
-  return <div className={`raft-app${isConfigurationCollapsed ? " configuration-collapsed" : ""}${isInspectorCollapsed ? " inspector-collapsed" : ""}${isTraceOpen ? " trace-open" : ""}`}>
+  const appStyle = {
+    "--config-sidebar-width": `${sidebarSizes.left}px`,
+    "--inspector-sidebar-width": `${sidebarSizes.right}px`,
+  } as CSSProperties;
+
+  return <div style={appStyle} className={`raft-app${isConfigurationCollapsed ? " configuration-collapsed" : ""}${isInspectorCollapsed ? " inspector-collapsed" : ""}${isTraceOpen ? " trace-open" : ""}${isResizingSidebar ? " is-resizing-sidebar" : ""}`}>
     <header className="raft-header">
+      <h1 className="app-title">Raft Visualizer</h1>
       <div className="settings-anchor" ref={settingsAnchor}>
         <button ref={settingsButton} type="button" className="settings-trigger" aria-expanded={isSettingsOpen}
           aria-haspopup="dialog" aria-controls="workspace-settings" onClick={() => setIsSettingsOpen((open) => !open)}>
@@ -442,6 +524,12 @@ export function App() {
           onClick={() => setIsConfigurationCollapsed((collapsed) => !collapsed)}>
           <ChevronIcon direction={isConfigurationCollapsed ? "right" : "left"} />
         </button>
+        {!isConfigurationCollapsed && <div className="sidebar-resize-handle sidebar-resize-handle-left" role="separator"
+          aria-label="Resize command sidebar" aria-orientation="vertical" aria-valuemin={220} aria-valuemax={340}
+          aria-valuenow={sidebarSizes.left} aria-valuetext={`${sidebarSizes.left} pixels`} tabIndex={0} title="Drag to resize · Use arrow keys"
+          onPointerDown={(event) => handleSidebarResizeStart("left", event)} onPointerMove={handleSidebarResizeMove}
+          onPointerUp={handleSidebarResizeEnd} onPointerCancel={handleSidebarResizeEnd} onLostPointerCapture={handleSidebarResizeEnd}
+          onKeyDown={(event) => handleSidebarResizeKeyDown("left", event)} />}
         <div id="config-panel-scroll" className="config-panel-scroll">
           <section className="config-section console-panel" id="console" aria-labelledby="console-title">
             <div className="section-heading"><h2 id="console-title">Command</h2>{busy && <span className="busy-label" role="status"><span className="spinner" /> Waiting…</span>}</div>
@@ -511,6 +599,12 @@ export function App() {
           onClick={() => setIsInspectorCollapsed((collapsed) => !collapsed)}>
           <ChevronIcon direction={isInspectorCollapsed ? "left" : "right"} />
         </button>
+        {!isInspectorCollapsed && <div className="sidebar-resize-handle sidebar-resize-handle-right" role="separator"
+          aria-label="Resize node sidebar" aria-orientation="vertical" aria-valuemin={260} aria-valuemax={360}
+          aria-valuenow={sidebarSizes.right} aria-valuetext={`${sidebarSizes.right} pixels`} tabIndex={0} title="Drag to resize · Use arrow keys"
+          onPointerDown={(event) => handleSidebarResizeStart("right", event)} onPointerMove={handleSidebarResizeMove}
+          onPointerUp={handleSidebarResizeEnd} onPointerCancel={handleSidebarResizeEnd} onLostPointerCapture={handleSidebarResizeEnd}
+          onKeyDown={(event) => handleSidebarResizeKeyDown("right", event)} />}
         <div id="inspector-panel-scroll" className="inspector-panel-scroll">
           <div className="inspector-tabs" role="tablist" aria-label="Inspector views">
             {([ ["inspector", "Node"], ["membership", "Membership"], ["log", "Log"] ] as const).map(([id, label]) =>
