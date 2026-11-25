@@ -14,9 +14,8 @@ const NODE_HEIGHT = 90;
 const COLUMNS = 3;
 const COLUMN_GAP = 310;
 const ROW_GAP = 156;
-const MIN_MAP_SCALE = 0.55;
+const MIN_MAP_SCALE = 0.06;
 const MAX_MAP_SCALE = 3.25;
-const MAP_EDGE_MARGIN = 48;
 
 type MapView = { scale: number; x: number; y: number };
 type Point = { x: number; y: number };
@@ -29,29 +28,32 @@ type NodeDrag = { pointerId: number; index: number; start: Point; startClient: P
 
 const INITIAL_MAP_VIEW: MapView = { scale: 1, x: 0, y: 0 };
 
-function constrainMapView(view: MapView, width: number, height: number): MapView {
+function constrainMapView(view: MapView): MapView {
   const scale = Math.max(MIN_MAP_SCALE, Math.min(MAX_MAP_SCALE, view.scale));
-  const horizontalSpace = width * (1 - scale);
-  const verticalSpace = height * (1 - scale);
-  const minX = scale >= 1 ? horizontalSpace - MAP_EDGE_MARGIN : horizontalSpace / 2 - MAP_EDGE_MARGIN;
-  const maxX = scale >= 1 ? MAP_EDGE_MARGIN : horizontalSpace / 2 + MAP_EDGE_MARGIN;
-  const minY = scale >= 1 ? verticalSpace - MAP_EDGE_MARGIN : verticalSpace / 2 - MAP_EDGE_MARGIN;
-  const maxY = scale >= 1 ? MAP_EDGE_MARGIN : verticalSpace / 2 + MAP_EDGE_MARGIN;
-  return {
-    scale,
-    x: Math.max(minX, Math.min(maxX, view.x)),
-    y: Math.max(minY, Math.min(maxY, view.y)),
-  };
+  return { ...view, scale };
 }
 
 function distanceBetween(a: Point, b: Point) {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
-function constrainNodePosition(point: Point, width: number, height: number): Point {
+function fitMapToNodes(positions: Point[], width: number, height: number): MapView {
+  const outsideDefaultFrame = positions.some((point) =>
+    point.x < 76 || point.x > width - 76 || point.y < 60 || point.y > height - 80);
+  if (!outsideDefaultFrame) return INITIAL_MAP_VIEW;
+
+  const padding = 16;
+  const minX = Math.min(...positions.map(({ x }) => x - 76)) - padding;
+  const maxX = Math.max(...positions.map(({ x }) => x + 76)) + padding;
+  const minY = Math.min(...positions.map(({ y }) => y - 60)) - padding;
+  const maxY = Math.max(...positions.map(({ y }) => y + 80)) + padding;
+  const boundsWidth = maxX - minX;
+  const boundsHeight = maxY - minY;
+  const scale = Math.min(1, (width - padding * 2) / boundsWidth, (height - padding * 2) / boundsHeight);
   return {
-    x: Math.max(70, Math.min(width - 70, point.x)),
-    y: Math.max(60, Math.min(Math.max(60, height - 80), point.y)),
+    scale,
+    x: (width - boundsWidth * scale) / 2 - minX * scale,
+    y: (height - boundsHeight * scale) / 2 - minY * scale,
   };
 }
 
@@ -100,14 +102,13 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
   const height = Math.ceil(nodes.length / COLUMNS) * ROW_GAP + 22;
 
   const updateMapView = (next: MapView) => {
-    const constrained = constrainMapView(next, canvasWidth, height);
+    const constrained = constrainMapView(next);
     mapViewRef.current = constrained;
     setMapViewState(constrained);
   };
 
   const updateNodePosition = (index: number, point: Point) => {
-    const next = nodePositionsRef.current.map((current, currentIndex) =>
-      currentIndex === index ? constrainNodePosition(point, canvasWidth, height) : current);
+    const next = nodePositionsRef.current.map((current, currentIndex) => currentIndex === index ? point : current);
     nodePositionsRef.current = next;
     setNodePositions(next);
   };
@@ -329,7 +330,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
 
   return <section className="topology-panel" id="topology" aria-labelledby="topology-title">
     <div className="panel-heading">
-      <div><h2 id="topology-title">Cluster topology</h2><p>Click to target · Drag nodes to arrange · Drag empty space to pan.</p></div>
+      <div><h2 id="topology-title">Cluster topology</h2><p>Click to target · Drag nodes to arrange · Drag empty space to pan · Scroll or pinch to zoom.</p></div>
       <div className="topology-actions">
         {current && <span className="topology-time" role="status">Checked {current.checkedAt}</span>}
         <button type="button" className="primary" disabled={scanning || nodes.length === 0}
@@ -349,7 +350,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
             onClick={() => zoomAroundCenter(1.2)}>+</button>
           <span className="topology-control-divider" aria-hidden="true" />
           <button type="button" className="topology-fit" aria-label="Fit all nodes" title="Fit all nodes"
-            onClick={() => updateMapView(INITIAL_MAP_VIEW)}>Fit</button>
+            onClick={() => updateMapView(fitMapToNodes(nodePositions, canvasWidth, height))}>Fit</button>
           {hasCustomLayout && <button type="button" className="topology-reset-layout" aria-label="Reset node layout"
             title="Reset node layout" onClick={resetNodeLayout}>Reset</button>}
         </div>
@@ -365,7 +366,8 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
             </marker>
           </defs>
           <g transform={`translate(${mapView.x} ${mapView.y}) scale(${mapView.scale})`}>
-            <rect width={canvasWidth} height={height} fill={`url(#topology-grid-${idPrefix})`} />
+            <rect x="-1000000" y="-1000000" width="2000000" height="2000000"
+              fill={`url(#topology-grid-${idPrefix})`} />
             {links.map(({ from, to }) => {
               const fromPoint = nodePositions[from] ?? position(from, nodes.length);
               const toPoint = nodePositions[to] ?? position(to, nodes.length);
