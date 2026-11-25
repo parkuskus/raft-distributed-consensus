@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { ExecuteResponse, LogEntry, RequestLogResponse } from "@raft/shared";
 import {
   COMMANDS,
@@ -7,7 +7,7 @@ import {
   parseInput,
   type CommandName,
 } from "./lib/command";
-import { DEFAULT_NODES, isValidEndpoint, loadNodes, saveNodes } from "./lib/address-book";
+import { DEFAULT_NODES, isValidEndpoint, loadNodes, saveNodes, usableNodes } from "./lib/address-book";
 import {
   callWithRedirect,
   executeCall,
@@ -18,6 +18,7 @@ import {
 } from "./lib/raft-client";
 import { ClientSession, type PendingRequest } from "./lib/session";
 import { MembershipPanel } from "./MembershipPanel";
+import { TopologyPanel } from "./TopologyPanel";
 
 type HistoryItem = {
   id: number;
@@ -30,6 +31,14 @@ type HistoryItem = {
 type LogView = { node: string; log: LogEntry[]; commitIndex: number; time: string };
 type HistoryFilter = "all" | "ok" | "attention";
 type LogFilter = "all" | "committed" | "pending";
+type View = "console" | "map" | "membership" | "log";
+
+const views: { id: View; label: string; icon: string; title: string; description: string }[] = [
+  { id: "console", label: "Console", icon: "⌘", title: "Command center", description: "Send a command and follow the response from the cluster." },
+  { id: "map", label: "Node map", icon: "◌", title: "Node map", description: "Check browser addresses and inspect the Leader hints they return." },
+  { id: "membership", label: "Membership", icon: "✣", title: "Membership", description: "Add or remove Raft members through the current Leader." },
+  { id: "log", label: "Leader log", icon: "▤", title: "Leader log", description: "Read the Leader's log and see which entries are committed." },
+];
 
 const examples = ['set("1", "A")', 'get("1")', 'request_log()'];
 
@@ -64,6 +73,8 @@ export function App() {
 
   const [nodes, setNodes] = useState<NodeEndpoint[]>(() => loadNodes(safeStorage("local")));
   const [targetId, setTargetId] = useState(() => nodes[0]?.id ?? "");
+  const [activeView, setActiveView] = useState<View>("console");
+  const [nodesOpen, setNodesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [logView, setLogView] = useState<LogView | null>(null);
@@ -79,7 +90,7 @@ export function App() {
   const lineInput = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
 
-  const validNodes = useMemo(() => nodes.filter(isValidEndpoint), [nodes]);
+  const validNodes = useMemo(() => usableNodes(nodes), [nodes]);
   const target = validNodes.find((node) => node.id === targetId) ?? validNodes[0];
   const pending = sessionState.pending;
   const latest = history[0];
@@ -125,13 +136,14 @@ export function App() {
     void send(request);
   };
 
-  const requestLog = async () => {
+  const requestLog = async (openLog = false) => {
     if (busy || !target) return;
     setBusy(true);
     try {
       const result = await callWithRedirect(target, validNodes, requestLogCall());
       if (result.kind === "answered" && result.response.ok) {
         setLogView({ node: result.node.id, time: clock(), ...result.response.result });
+        if (openLog) setActiveView("log");
       }
       record("request_log", result.hops, describe("request_log", result));
     } finally {
@@ -174,56 +186,50 @@ export function App() {
     } catch { setCopied(false); }
   };
 
+  const changeView = (view: View) => {
+    setActiveView(view);
+    setNodesOpen(false);
+  };
+
+  const handleViewKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
+      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? views.length - 1
+      : step === 0 ? -1 : (index + step + views.length) % views.length;
+    if (next < 0) return;
+    event.preventDefault();
+    changeView(views[next].id);
+    document.getElementById(`tab-${views[next].id}`)?.focus();
+  };
+
+  const currentView = views.find((view) => view.id === activeView)!;
+
   return (
-    <div className="app">
-      <header className="masthead">
-        <a className="brand" href="#top" aria-label="Raft KV Client, back to top">
-          <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
-          <span>Raft<span className="brand-light">/console</span></span>
-        </a>
-        <nav className="top-nav" aria-label="Workspace sections">
-          <a href="#console">Console</a>
-          <a href="#activity">Activity</a>
-          <a href="#membership">Membership</a>
-          <a href="#log">Log</a>
-        </nav>
-        <div className="header-session">
-          <span className="session-label">Client session</span>
-          <button type="button" className="session-copy" onClick={() => void copyClientId()}
-            title={sessionState.clientId} aria-label={copied ? "Client ID copied" : "Copy full client ID"}>
-            <span className="mono">{sessionState.clientId.slice(0, 8)}</span>
-            <span aria-hidden="true">{copied ? "✓" : "⧉"}</span>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="rail-brand-block">
+          <button type="button" className="brand" onClick={() => changeView("console")}
+            aria-label="Raft studio, open Console">
+            <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+            <span>raft<span className="brand-light">/studio</span></span>
           </button>
-          <span className="session-seq">next #{sessionState.nextSeq}</span>
+          <span className="rail-caption">distributed KV workspace</span>
         </div>
-      </header>
-
-      <section className="hero" id="top" aria-labelledby="page-title">
-        <div className="hero-copy">
-          <span className="eyebrow"><span className="eyebrow-dot" /> DISTRIBUTED KEY–VALUE WORKSPACE</span>
-          <h1 id="page-title">Raft KV Client</h1>
-          <p>Send a command, follow its path to the Leader, and inspect what the cluster committed.</p>
-          <div className="hero-links">
-            <a className="hero-link primary-link" href="#console">Open console <span aria-hidden="true">↗</span></a>
-            <a className="hero-link" href="#log">View log <span aria-hidden="true">→</span></a>
-          </div>
-        </div>
-        <div className="target-card" aria-live="polite">
-          <span className="target-label">CURRENT TARGET</span>
-          <div className="target-heading">
-            <span className="target-symbol" aria-hidden="true">◎</span>
-            <strong>{target?.id ?? "No valid node"}</strong>
-          </div>
-          <span className="target-url mono">{target?.url ?? "Add a valid address to continue"}</span>
-          <div className="target-footer">
-            <span className="target-indicator" />
-            {target ? `Selected address · ${validNodes.length} known` : "No usable address"}
-          </div>
-        </div>
-      </section>
-
-      <div className="layout">
-        <aside className="sidebar">
+        <nav className="rail-nav" role="tablist" aria-label="Workspace views">
+          {views.map((view, index) => <button type="button" key={view.id} id={`tab-${view.id}`}
+            role="tab" aria-controls={`view-${view.id}`} aria-selected={activeView === view.id}
+            tabIndex={activeView === view.id ? 0 : -1} onClick={() => changeView(view.id)}
+            onKeyDown={(event) => handleViewKeyDown(event, index)}>
+            <span className="rail-nav-icon" aria-hidden="true">{view.icon}</span>
+            <span>{view.label}</span>
+            {view.id === "console" && pending && <span className="rail-nav-alert">Retry</span>}
+          </button>)}
+        </nav>
+        <button type="button" className="mobile-nodes-toggle" aria-expanded={nodesOpen}
+          aria-controls="rail-nodes-content" onClick={() => setNodesOpen((open) => !open)}>
+          <span>Target node <strong>{target?.id ?? "none"}</strong></span><span aria-hidden="true">{nodesOpen ? "−" : "+"}</span>
+        </button>
+        <div className={`rail-nodes-content${nodesOpen ? " open" : ""}`} id="rail-nodes-content">
           <section className="panel cluster-panel" aria-labelledby="nodes-title">
             <div className="section-heading">
               <span className="section-icon" aria-hidden="true">◈</span>
@@ -232,27 +238,28 @@ export function App() {
             <p className="section-description">Choose where your next request starts. Follower replies are redirected by this client.</p>
             <ul className="nodes">
               {nodes.map((node, index) => {
-                const valid = isValidEndpoint(node);
+                const valid = validNodes.includes(node);
                 return <li key={index}>
-                  <label className={`node-option${node.id === target?.id ? " selected" : ""}${valid ? "" : " invalid"}`}>
-                    <input type="radio" name="target" checked={node.id === target?.id}
+                  <label className={`node-option${valid && node.id === target?.id ? " selected" : ""}${valid ? "" : " invalid"}`}>
+                    <input type="radio" name="target" checked={valid && node.id === target?.id}
                       disabled={!valid} onChange={() => setTargetId(node.id)} />
                     <span className="node-indicator" aria-hidden="true" />
                     <span className="node-details">
                       <strong>{node.id || "Unnamed node"}</strong>
                       <span className="mono">{node.url || "No URL"}</span>
                     </span>
-                    {node.id === target?.id && <span className="selected-label">TARGET</span>}
+                    {valid && node.id === target?.id && <span className="selected-label">TARGET</span>}
                   </label>
                 </li>;
               })}
             </ul>
             <details className="address-editor">
               <summary>Manage addresses <span aria-hidden="true">⌄</span></summary>
-              <p className="muted small">These are browser URLs. Editing this list does not change cluster membership.</p>
+              <p className="muted small">These are browser URLs. IDs must be unique. Editing this list does not change cluster membership.</p>
               <div className="address-list">
                 {nodes.map((node, index) => <div className="address-row" key={index}>
                   <label>ID<input value={node.id} aria-label={`Node ${index + 1} ID`}
+                    aria-invalid={node.id.trim() === "" || nodes.some((other, i) => i !== index && other.id === node.id)}
                     onChange={(event) => updateNodes(nodes.map((item, i) => i === index ? { ...item, id: event.target.value } : item))} /></label>
                   <label>Browser URL<input value={node.url} aria-label={`Node ${index + 1} URL`}
                     aria-invalid={!isValidEndpoint(node)}
@@ -271,13 +278,39 @@ export function App() {
               </div>
             </details>
           </section>
+        </div>
           <div className="sidebar-note">
             <span className="note-icon" aria-hidden="true">↗</span>
             <p><strong>Routing stays client-side.</strong> A follower points you to the Leader; this page sends the next request.</p>
           </div>
-        </aside>
+      </aside>
 
-        <main className="main">
+      <div className="workspace">
+        <header className="workspace-header">
+          <div className="workspace-heading">
+            <span className="workspace-eyebrow"><span aria-hidden="true">✳</span> RAFT KV CLIENT</span>
+            <h1 id="page-title">{currentView.title}</h1>
+            <p>{currentView.description}</p>
+            <div className="workspace-meta">
+              <span>{validNodes.length} browser {validNodes.length === 1 ? "address" : "addresses"}</span>
+              <span>Next request #{sessionState.nextSeq}</span>
+            </div>
+          </div>
+          <div className="header-tools">
+            <div className="header-target" aria-live="polite">
+              <span className="header-target-symbol" aria-hidden="true">◎</span>
+              <span><small>Current target</small><strong>{target?.id ?? "No valid node"}</strong></span>
+            </div>
+            <button type="button" className="session-copy" onClick={() => void copyClientId()}
+              title={sessionState.clientId} aria-label={copied ? "Client ID copied" : "Copy full client ID"}>
+              <span>Client ID</span><strong className="mono">{sessionState.clientId.slice(0, 8)}</strong>
+              <span aria-hidden="true">{copied ? "✓" : "⧉"}</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="workspace-main">
+          <div id="view-console" role="tabpanel" aria-labelledby="tab-console" hidden={activeView !== "console"}>
           <div className="top-grid">
             <section className="panel console-panel" id="console" aria-labelledby="console-title">
               <div className="panel-heading">
@@ -359,7 +392,13 @@ export function App() {
                 </li>)}</ol>)}
             </section>
           </div>
+          </div>
 
+          <div id="view-map" role="tabpanel" aria-labelledby="tab-map" hidden={activeView !== "map"}>
+            <TopologyPanel nodes={validNodes} selectedId={target?.id} onSelect={setTargetId} />
+          </div>
+
+          <div id="view-membership" role="tabpanel" aria-labelledby="tab-membership" hidden={activeView !== "membership"}>
           <MembershipPanel target={target} nodes={validNodes} onResult={record} onAddedAddress={(endpoint) => {
             setNodes((current) => {
               const next = [...current.filter((node) => node.id !== endpoint.id), endpoint];
@@ -367,11 +406,13 @@ export function App() {
               return next;
             });
           }} />
+          </div>
 
+          <div id="view-log" role="tabpanel" aria-labelledby="tab-log" hidden={activeView !== "log"}>
           <section className="panel log-panel" id="log" aria-labelledby="log-title">
             <div className="panel-heading">
               <div><span className="section-kicker">REPLICATION</span><h2 id="log-title">Leader log</h2></div>
-              <button type="button" disabled={busy || !target} onClick={() => void requestLog()}>
+              <button type="button" disabled={busy || !target} onClick={() => void requestLog(true)}>
                 {logView ? "Refresh log" : "Request log"} <span aria-hidden="true">↗</span>
               </button>
             </div>
@@ -416,6 +457,7 @@ export function App() {
               <p>Request the Leader log to inspect entries and their commit status.</p>
             </div>}
           </section>
+          </div>
         </main>
       </div>
     </div>
