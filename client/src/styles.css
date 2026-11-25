@@ -86,19 +86,19 @@ p { margin: 0.25rem 0; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 .row.spread { justify-content: space-between; margin-top: 0; }
 
-input, select, button { font: inherit; color: inherit; }
-input, select {
+input, select, textarea, button { font: inherit; color: inherit; }
+input, select, textarea {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 8px;
   min-width: 0;
 }
-input:focus-visible, select:focus-visible, button:focus-visible {
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-input[aria-invalid="true"] { border-color: var(--error); }
+input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--error); }
 input:disabled { opacity: 0.5; }
 
 button {
@@ -142,6 +142,10 @@ button.icon { padding: 2px 8px; line-height: 1.2; }
 
 .line-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 12px; }
 .line-form input { font-family: var(--mono); }
+.transaction-form { display: grid; gap: 8px; margin-top: 16px; }
+.transaction-form label { display: grid; gap: 4px; color: var(--muted); font-size: 0.8rem; }
+.transaction-form textarea { min-height: 5.5rem; resize: vertical; font-family: var(--mono); color: var(--text); }
+.transaction-form button { justify-self: start; }
 
 .pending {
   margin-top: 12px;

@@ -7,9 +7,10 @@ export type ClusterConfiguration =
 export type LogEntry = {
   index: number;
   term: number;
-  type: "command" | "config" | "noop";
+  type: "command" | "transaction" | "config" | "noop";
   command?: string;
   args?: string[];
+  operations?: TransactionCommand[];
   clientId?: string;
   seq?: number;
   config?: ClusterConfiguration;
@@ -37,19 +38,43 @@ export type RequestVoteRequest = {
 };
 export type RequestVoteResponse = { term: number; voteGranted: boolean };
 
+export type TransactionCommand =
+  | { command: "set" | "append"; args: [string, string] }
+  | { command: "del"; args: [string] };
 export type ExecuteRequest = {
   command: "ping" | "get" | "set" | "strln" | "del" | "append";
   args: string[];
   clientId: string;
   seq: number;
+} | {
+  command: "transaction";
+  operations: TransactionCommand[];
+  clientId: string;
+  seq: number;
 };
+export type InstallSnapshotRequest = {
+  term: number;
+  leaderId: string;
+  snapshotIndex: number;
+  snapshotTerm: number;
+  snapshot: StateMachineSnapshot;
+  snapshotConfiguration: ClusterConfiguration;
+  initialNodes: NodeAddress[];
+};
+export type InstallSnapshotResponse = { term: number; accepted: boolean };
 export type ClientResponse<T> =
   | { ok: true; result: T }
   | { ok: false; error: string; leader?: NodeAddress | null };
+export type StateMachineSnapshot = {
+  values: [string, string][];
+  sessions: [string, { seq: number; payload: string; response: ClientResponse<unknown> }][];
+};
 export type ExecuteResponse = ClientResponse<unknown>;
 export type RequestLogResponse = ClientResponse<{
   log: LogEntry[];
   commitIndex: number;
+  snapshotIndex?: number;
+  snapshotTerm?: number;
 }>;
 
 export type ClusterChangeRequest = { address: NodeAddress; learner?: boolean; admissionIndex?: number };
@@ -68,6 +93,43 @@ export type AdmitLearnerResponse = { term: number; accepted: boolean; error?: st
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isNonNegativeInteger = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+
+export function isTransactionOperations(value: unknown): value is TransactionCommand[] {
+  return Array.isArray(value) && value.length > 0 && value.every((operation) =>
+    isRecord(operation) && Array.isArray(operation.args) &&
+    (operation.command === "del" ? operation.args.length === 1 :
+      (operation.command === "set" || operation.command === "append") && operation.args.length === 2) &&
+    operation.args.every((arg) => typeof arg === "string"));
+}
+
+export function isExecuteRequest(value: unknown): value is ExecuteRequest {
+  if (!isRecord(value) || typeof value.clientId !== "string" || !value.clientId ||
+      !isNonNegativeInteger(value.seq)) return false;
+  if (value.command === "transaction") return isTransactionOperations(value.operations);
+  return ["ping", "get", "set", "strln", "strlen", "del", "append"].includes(String(value.command)) &&
+    Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string");
+}
+
+export function isStateMachineSnapshot(value: unknown): value is StateMachineSnapshot {
+  return isRecord(value) && Array.isArray(value.values) && value.values.every((pair) =>
+    Array.isArray(pair) && pair.length === 2 && pair.every((part) => typeof part === "string")) &&
+    new Set(value.values.map((pair: [string, string]) => pair[0])).size === value.values.length &&
+    Array.isArray(value.sessions) && value.sessions.every((pair) =>
+      Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && pair[0].length > 0 &&
+      isRecord(pair[1]) && isNonNegativeInteger(pair[1].seq) && typeof pair[1].payload === "string" &&
+      isExecuteResponse(pair[1].response)) &&
+    new Set(value.sessions.map((pair: [string, unknown]) => pair[0])).size === value.sessions.length;
+}
+export function isInstallSnapshotRequest(value: unknown): value is InstallSnapshotRequest {
+  return isRecord(value) && isNonNegativeInteger(value.term) && typeof value.leaderId === "string" &&
+    value.leaderId.length > 0 && isNonNegativeInteger(value.snapshotIndex) && Number(value.snapshotIndex) > 0 &&
+    isNonNegativeInteger(value.snapshotTerm) && Number(value.snapshotTerm) <= Number(value.term) &&
+    isStateMachineSnapshot(value.snapshot) && isClusterConfiguration(value.snapshotConfiguration) &&
+    isNodeList(value.initialNodes);
+}
+export function isInstallSnapshotResponse(value: unknown): value is InstallSnapshotResponse {
+  return isRecord(value) && isNonNegativeInteger(value.term) && typeof value.accepted === "boolean";
+}
 
 export function isNodeAddress(value: unknown): value is NodeAddress {
   return isRecord(value) && typeof value.id === "string" && value.id.length > 0 &&
@@ -106,8 +168,10 @@ export function isAdmitLearnerResponse(value: unknown): value is AdmitLearnerRes
 
 export function isLogEntry(value: unknown): value is LogEntry {
   if (!isRecord(value) || !isNonNegativeInteger(value.index) || !isNonNegativeInteger(value.term) ||
-      !["command", "config", "noop"].includes(String(value.type))) return false;
+      !["command", "transaction", "config", "noop"].includes(String(value.type))) return false;
   return (value.type !== "config" || isClusterConfiguration(value.config)) &&
+    (value.type !== "transaction" || (isTransactionOperations(value.operations) &&
+      typeof value.clientId === "string" && isNonNegativeInteger(value.seq))) &&
     (value.command === undefined || typeof value.command === "string") &&
     (value.args === undefined || (Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string"))) &&
     (value.clientId === undefined || typeof value.clientId === "string") &&
@@ -138,9 +202,16 @@ export function isExecuteResponse(value: unknown): value is ExecuteResponse {
 }
 
 export function isRequestLogResponse(value: unknown): value is RequestLogResponse {
-  return isClientResponse(value, (result): result is { log: LogEntry[]; commitIndex: number } =>
+  return isClientResponse(value, (result): result is { log: LogEntry[]; commitIndex: number;
+    snapshotIndex?: number; snapshotTerm?: number } =>
     isRecord(result) && Array.isArray(result.log) && result.log.every(isLogEntry) &&
-    isNonNegativeInteger(result.commitIndex));
+    isNonNegativeInteger(result.commitIndex) &&
+    (result.snapshotIndex === undefined && result.snapshotTerm === undefined ||
+      isNonNegativeInteger(result.snapshotIndex) && isNonNegativeInteger(result.snapshotTerm) &&
+      Number(result.snapshotIndex) <= Number(result.commitIndex) &&
+      (result.log as LogEntry[]).every((entry, offset) =>
+        entry.index === Number(result.snapshotIndex) + offset + 1 &&
+        (offset !== 0 || entry.term >= Number(result.snapshotTerm)))));
 }
 
 export function isClusterChangeResponse(value: unknown): value is ClusterChangeResponse {

@@ -8,10 +8,12 @@ A distributed in-memory key-value store built with TypeScript and Node.js. It us
 
 - Raft heartbeats and randomized leader election.
 - Replicated logs with majority-quorum commits and read barriers.
-- Key-value commands: `ping`, `get`, `set`, `strln`, `del`, and `append`. The client also accepts `strlen` as an alias for `strln`.
+- Ordered write transactions containing `set`, `append`, and `del` in one committed log entry.
+- Key-value commands include `ping`, `get`, `set`, `strln`, `del`, and `append`. The client also accepts `strlen` as an alias for `strln`.
 - Client-side redirects from followers to the known leader, with safe retries using client IDs and sequence numbers.
-- Membership changes using learner admission and joint consensus; nodes can be added or removed after the cluster starts.
+- Membership changes use learner admission and joint consensus. Nodes can be added or removed after the cluster starts.
 - Persistent Raft state per node, allowing restart and log catch-up.
+- Durable log compaction with snapshots and snapshot transfer to lagging nodes.
 - Terminal logs for node activity and Docker-based network impairment helpers.
 
 ## Project Structure
@@ -34,17 +36,17 @@ Dockerfile               Server container image
 - Node.js 20 or later and npm.
 - Docker Engine/Desktop with Docker Compose v2 to run the cluster.
 - Bash for `scripts/test-tc-controls.sh` (Git Bash, WSL, or Linux on Windows). Keep shell scripts LF-terminated.
-- TypeScript and `tsx` for development and tests; React and React DOM for the web client; Vite for the client development server and production build. Dependencies are declared in the root and workspace `package.json` files.
+- TypeScript and `tsx` for development and tests. React and React DOM support the web client. Vite provides the client development server and production build. Dependencies are declared in the root and workspace `package.json` files.
 
 ## How to Run
 
-Install the project dependencies:
+Install the project dependencies.
 
 ```sh
 npm ci
 ```
 
-Start the four initial Raft nodes:
+Start the four initial Raft nodes.
 
 ```sh
 docker compose up --build -d node-1 node-2 node-3 node-4
@@ -52,22 +54,26 @@ docker compose ps
 docker compose logs -f node-1 node-2 node-3 node-4
 ```
 
-In a separate terminal, start the web client and open [http://localhost:5173](http://localhost:5173):
+In a separate terminal, start the web client and open [http://localhost:5173](http://localhost:5173).
 
 ```sh
 npm run client
 ```
 
-The server ports are available on the host at `http://127.0.0.1:7001` through `http://127.0.0.1:7004`. For example, send a `ping` request from PowerShell:
+The server ports are available on the host at `http://127.0.0.1:7001` through `http://127.0.0.1:7004`. For example, send a `ping` request from PowerShell.
 
 ```powershell
 $body = @{ command = "ping"; args = @(); clientId = "demo"; seq = 1 } | ConvertTo-Json -Compress
 Invoke-RestMethod -Uri http://127.0.0.1:7001/client/execute -Method Post -ContentType "application/json" -Body $body
 ```
 
-A follower responds with `NOT_LEADER` and the leader address; the client follows the redirect. The leader returns `PONG` when it can confirm a quorum.
+A follower responds with `NOT_LEADER` and the leader address. The client follows the redirect. The leader returns `PONG` when it can confirm a quorum.
 
-Run the automated checks and production client build:
+In the web client, enter one write command per line in the transaction field and select Run transaction. For example, enter `set("k", "A")` and `append("k", "B")` on separate lines. The cluster commits both writes as one log entry and returns an ordered array of results. A `NO_QUORUM` response leaves the outcome unknown, so retry the same pending transaction instead of creating a new request.
+
+After 256 newly applied entries, the server replaces the committed prefix with a durable snapshot of values, client results, and membership. The browser shows the snapshot index and term alongside the retained suffix when you request the log. Earlier entries are no longer available from `request_log`. A lagging node installs the snapshot before replicating later entries. Follow the browser and Docker walkthrough in [docs/demo.md](docs/demo.md) to check this behavior without clearing existing state.
+
+Run the automated checks and production client build.
 
 ```sh
 npm test

@@ -33,6 +33,17 @@ test("joint rules apply immediately and stay active until the final entry commit
   assert.deepEqual(configurationFromLog(oldVoters, [], 0), { phase: "final", voters: oldVoters });
 });
 
+test("snapshot joint configuration keeps both quorums while final suffix is pending", () => {
+  const suffix = [{ ...log[1], index: 11 }];
+  assert.equal(validConfigurationHistory(oldVoters, suffix, 10, joint), true);
+  assert.deepEqual(configurationFromLog(oldVoters, suffix, 10, joint), joint);
+  assert.deepEqual(configurationFromLog(oldVoters, suffix, 11, joint), final);
+  assert.equal(configurationHasQuorum(["a", "b", "c"], configurationFromLog(oldVoters, suffix, 10, joint)), false);
+  assert.equal(nextCommitIndex(suffix, 10, 2, ["a", "b", "c", "d", "e"],
+    (id) => ["a", "b", "c"].includes(id) ? 11 : 10,
+    (ids) => configurationHasQuorum(ids, joint), 10), 10);
+});
+
 test("replication cannot commit with ACKs from only one side of joint consensus", () => {
   const voters = ["a", "b", "c", "d", "e"];
   const quorum = (ids: Iterable<string>) => configurationHasQuorum(ids, joint);

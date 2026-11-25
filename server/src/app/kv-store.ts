@@ -1,6 +1,13 @@
 export class KVStore {
   private readonly values = new Map<string, string>();
 
+  exportSnapshot(): [string, string][] { return [...this.values]; }
+
+  restoreSnapshot(values: [string, string][]): void {
+    this.values.clear();
+    for (const [key, value] of values) this.values.set(key, value);
+  }
+
   ping() {
     return "PONG";
   }
