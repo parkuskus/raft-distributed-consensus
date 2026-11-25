@@ -24,9 +24,9 @@ export function randomElectionTimeout(minMs: number, maxMs: number, random: () =
   return minMs + Math.floor(random() * (maxMs - minMs + 1));
 }
 
-export function lastLogPosition(log: readonly LogEntry[]): LogPosition {
+export function lastLogPosition(log: readonly LogEntry[], snapshotIndex = 0, snapshotTerm = 0): LogPosition {
   const last = log[log.length - 1];
-  return { lastLogIndex: last?.index ?? 0, lastLogTerm: last?.term ?? 0 };
+  return { lastLogIndex: last?.index ?? snapshotIndex, lastLogTerm: last?.term ?? snapshotTerm };
 }
 
 // Election restriction: a later last term wins, then a longer log on equal terms.
@@ -53,7 +53,7 @@ export function decideVote(
   if (request.term < state.currentTerm) return reject("stale-term");
   if (!eligible) return reject("not-voter");
   if (nextState.votedFor !== null && nextState.votedFor !== request.candidateId) return reject("already-voted");
-  if (!isLogUpToDate(request, lastLogPosition(state.log))) return reject("log-behind");
+  if (!isLogUpToDate(request, lastLogPosition(state.log, state.snapshotIndex, state.snapshotTerm))) return reject("log-behind");
 
   return {
     response: { term: nextState.currentTerm, voteGranted: true },

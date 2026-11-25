@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { isLogEntry, isNodeList, type LogEntry, type NodeAddress } from "@raft/shared";
+import { isClusterConfiguration, isLogEntry, isNodeList, isStateMachineSnapshot,
+  type ClusterConfiguration, type LogEntry, type NodeAddress, type StateMachineSnapshot } from "@raft/shared";
 import { validConfigurationHistory } from "./configuration.js";
 
 export type RaftPersistentState = {
@@ -22,6 +23,10 @@ export type RaftPersistentState = {
   learner?: boolean;
   admissionIndex?: number;
   admissionTerm?: number;
+  snapshotIndex?: number;
+  snapshotTerm?: number;
+  snapshot?: StateMachineSnapshot;
+  snapshotConfiguration?: ClusterConfiguration;
 };
 
 const initialState = (): RaftPersistentState => ({
@@ -45,13 +50,20 @@ function isState(value: unknown): value is RaftPersistentState {
       Number(state.admissionTerm) >= 0 && Number(state.admissionTerm) <= Number(state.currentTerm))))) return false;
   const currentTerm = Number(state.currentTerm);
   const log = state.log as LogEntry[];
-  // shortcut: assumes no log compaction; make bounds snapshot-aware when compaction is added.
-  return Number(state.commitIndex) <= log.length &&
+  const boundary = Number(state.snapshotIndex ?? 0);
+  const boundaryTerm = Number(state.snapshotTerm ?? 0);
+  if (boundary > 0 && (!Number.isSafeInteger(boundary) || !Number.isSafeInteger(boundaryTerm) ||
+    boundaryTerm < 0 || boundaryTerm > currentTerm || !isStateMachineSnapshot(state.snapshot) ||
+    !isClusterConfiguration(state.snapshotConfiguration) || !isNodeList(state.initialNodes))) return false;
+  if (boundary === 0 && (state.snapshot !== undefined || state.snapshotConfiguration !== undefined ||
+    boundaryTerm !== 0)) return false;
+  return boundary <= Number(state.commitIndex) && Number(state.commitIndex) <= boundary + log.length &&
     (!log.some((entry) => entry.type === "config") ||
-      (isNodeList(state.initialNodes) && validConfigurationHistory(state.initialNodes, log, Number(state.commitIndex)))) &&
+      (isNodeList(state.initialNodes) && validConfigurationHistory(state.initialNodes, log, Number(state.commitIndex),
+        state.snapshotConfiguration as ClusterConfiguration | undefined))) &&
     log.every((entry, index) =>
-    entry.index === index + 1 && entry.term <= currentTerm &&
-    (index === 0 || log[index - 1].term <= entry.term));
+    entry.index === boundary + index + 1 && entry.term <= currentTerm &&
+    (index === 0 ? boundaryTerm <= entry.term : log[index - 1].term <= entry.term));
 }
 
 export function loadState(path: string): RaftPersistentState {

@@ -8,17 +8,20 @@ import type {
   ClusterChangeResponse,
   ClientResponse,
   ExecuteRequest,
+  InstallSnapshotRequest,
+  InstallSnapshotResponse,
   NodeAddress,
   RequestLogResponse,
   RequestVoteRequest,
   RequestVoteResponse,
 } from "@raft/shared";
-import { isAdmitLearnerRequest, isExecuteRequest, isLogEntry } from "@raft/shared";
+import { isAdmitLearnerRequest, isExecuteRequest, isInstallSnapshotRequest, isLogEntry } from "@raft/shared";
 
 type MaybePromise<T> = T | Promise<T>;
 export type HttpHandlers = {
   admitLearner?: (request: AdmitLearnerRequest) => MaybePromise<AdmitLearnerResponse>;
   appendEntries: (request: AppendEntriesRequest) => MaybePromise<AppendEntriesResponse>;
+  installSnapshot?: (request: InstallSnapshotRequest) => MaybePromise<InstallSnapshotResponse>;
   requestVote: (request: RequestVoteRequest) => MaybePromise<RequestVoteResponse>;
   execute: (request: ExecuteRequest) => MaybePromise<ClientResponse<unknown>>;
   requestLog: () => MaybePromise<RequestLogResponse>;
@@ -60,12 +63,12 @@ function sendJson(response: ServerResponse, status: number, body: unknown) {
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request: IncomingMessage): Promise<unknown> {
+async function readJson(request: IncomingMessage, limit = maxBodyBytes): Promise<unknown> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > maxBodyBytes) throw new Error("BODY_TOO_LARGE");
+    if (size > limit) throw new Error("BODY_TOO_LARGE");
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -112,6 +115,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
     method: "POST", validate: isAdmitLearnerRequest,
     handle: (body) => handlers.admitLearner!(body as AdmitLearnerRequest),
   };
+  if (handlers.installSnapshot) routes["POST /raft/install-snapshot"] = {
+    method: "POST", validate: isInstallSnapshotRequest,
+    handle: (body) => handlers.installSnapshot!(body as InstallSnapshotRequest),
+  };
 
   return createServer(async (request, response) => {
     const origin = request.headers.origin;
@@ -138,7 +145,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
 
     let body: unknown;
     try {
-      body = route.method === "POST" ? await readJson(request) : undefined;
+      // shortcut: snapshots are capped at 16 MiB, use chunked transfer for larger stores.
+      body = route.method === "POST"
+        ? await readJson(request, route === routes["POST /raft/install-snapshot"] ? 16 * maxBodyBytes : maxBodyBytes)
+        : undefined;
     } catch (error) {
       const tooLarge = error instanceof Error && error.message === "BODY_TOO_LARGE";
       sendJson(response, tooLarge ? 413 : 400, {

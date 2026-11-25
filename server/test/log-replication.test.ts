@@ -8,6 +8,7 @@ import { test } from "node:test";
 import type { ExecuteRequest, NodeAddress } from "@raft/shared";
 import { RaftNode } from "../src/raft/raft-node.ts";
 import { createHttpServer } from "../src/http/server.ts";
+import { loadState } from "../src/raft/state-store.ts";
 
 type Member = { node: RaftNode; server?: Server };
 
@@ -27,6 +28,7 @@ async function reserveAddresses(count: number): Promise<NodeAddress[]> {
 async function listen(node: RaftNode): Promise<Server> {
   const server = createHttpServer({
     appendEntries: (request) => node.handleAppendEntries(request),
+    installSnapshot: (request) => node.handleInstallSnapshot(request),
     requestVote: (request) => node.handleRequestVote(request),
     execute: (request) => node.execute(request),
     requestLog: () => node.requestLog(),
@@ -59,9 +61,9 @@ async function withCluster(count: number, run: (members: Member[], make: (index:
     nodes: addresses,
     statePath: join(directory, `${addresses[index].id}.json`),
     heartbeatIntervalMs: 25,
-    rpcTimeoutMs: 100,
-    electionTimeoutMinMs: 300,
-    electionTimeoutMaxMs: 400,
+    rpcTimeoutMs: 300,
+    electionTimeoutMinMs: 900,
+    electionTimeoutMaxMs: 1200,
   });
   const members: Member[] = addresses.map((_, index) => ({ node: make(index) }));
   try {
@@ -262,6 +264,53 @@ test("invalid transaction is rejected before appending or changing the store", a
     { ok: false, error: "BAD_REQUEST" });
     assert.equal(leader.log.length, before);
     assert.equal(leader.store.get("k"), "");
+  });
+});
+
+test("offline follower installs a durable compacted prefix and retains transaction deduplication", async () => {
+  await withCluster(3, async (members, make, directory) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    await close(members[2]);
+    const tx: ExecuteRequest = { command: "transaction", clientId: "snap", seq: 1,
+      operations: [{ command: "set", args: ["k", "a"] }, { command: "append", args: ["k", "b"] }] };
+    assert.deepEqual(await executeRequest(leader, tx), { ok: true, result: ["OK", "OK"] });
+    leader.compactCommitted();
+    assert.equal(leader.log.length, 0);
+    assert.equal(leader.nodes.length, 3);
+    members[2].node = make(2);
+    members[2].server = await listen(members[2].node);
+    assert.deepEqual(await leader.ping(), { ok: true, result: "PONG" });
+    await waitFor(() => members[2].node.commitIndex === leader.commitIndex, 5000);
+    assert.equal(members[2].node.store.get("k"), "ab");
+    const saved = loadState(join(directory, "node-1.json"));
+    const stale = members[2].node.handleInstallSnapshot({ term: leader.currentTerm, leaderId: leader.address.id,
+      snapshotIndex: saved.snapshotIndex!, snapshotTerm: saved.snapshotTerm!,
+      snapshot: saved.snapshot!, snapshotConfiguration: saved.snapshotConfiguration!, initialNodes: saved.initialNodes! });
+    assert.deepEqual(stale, { term: leader.currentTerm, accepted: false });
+    await close(members[2]);
+    members[2].node = make(2);
+    members[2].server = await listen(members[2].node);
+    await members[2].node.start();
+    assert.equal(members[2].node.store.get("k"), "ab");
+    await close(members[0]);
+    assert.equal(await members[2].node.startElection(), true);
+    assert.deepEqual(await executeRequest(members[2].node, tx), { ok: true, result: ["OK", "OK"] });
+    assert.equal(members[2].node.store.get("k"), "ab");
+  });
+});
+
+test("a compacted leader still rejects writes and reads without a voter quorum", async () => {
+  await withCluster(3, async (members) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    assert.deepEqual(await execute(leader, "set", ["k", "before"]), { ok: true, result: "OK" });
+    leader.compactCommitted();
+    await close(members[1]);
+    await close(members[2]);
+    assert.deepEqual(await leader.requestLog(), { ok: false, error: "NO_QUORUM" });
+    assert.deepEqual(await execute(leader, "set", ["k", "after"]), { ok: false, error: "NO_QUORUM" });
+    assert.equal(leader.store.get("k"), "before");
   });
 });
 

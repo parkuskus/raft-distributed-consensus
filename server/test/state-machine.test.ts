@@ -97,3 +97,17 @@ test("transaction applies ordered writes once and caches the entire result", () 
   assert.deepEqual(machine.apply({ ...entry, index: 4, seq: 0 }), { ok: false, error: "STALE_REQUEST" });
   assert.equal(machine.store.get("k"), "");
 });
+
+test("snapshot restores key values and complete transaction deduplication", () => {
+  const original = new StateMachine();
+  const entry: LogEntry = { index: 1, term: 1, type: "transaction", clientId: "c", seq: 2,
+    operations: [{ command: "set", args: ["k", "a"] }, { command: "append", args: ["k", "b"] }] };
+  assert.deepEqual(original.apply(entry), { ok: true, result: ["OK", "OK"] });
+  const recovered = new StateMachine();
+  recovered.restoreSnapshot(original.exportSnapshot());
+  assert.equal(recovered.store.get("k"), "ab");
+  assert.deepEqual(recovered.apply({ ...entry, index: 2 }), { ok: true, result: ["OK", "OK"] });
+  assert.deepEqual(recovered.apply({ ...entry, index: 3, operations: [{ command: "del", args: ["k"] }] }),
+    { ok: false, error: "REQUEST_CONFLICT" });
+  assert.equal(recovered.store.get("k"), "ab");
+});

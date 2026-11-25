@@ -52,13 +52,29 @@ export type ExecuteRequest = {
   clientId: string;
   seq: number;
 };
+export type InstallSnapshotRequest = {
+  term: number;
+  leaderId: string;
+  snapshotIndex: number;
+  snapshotTerm: number;
+  snapshot: StateMachineSnapshot;
+  snapshotConfiguration: ClusterConfiguration;
+  initialNodes: NodeAddress[];
+};
+export type InstallSnapshotResponse = { term: number; accepted: boolean };
 export type ClientResponse<T> =
   | { ok: true; result: T }
   | { ok: false; error: string; leader?: NodeAddress | null };
+export type StateMachineSnapshot = {
+  values: [string, string][];
+  sessions: [string, { seq: number; payload: string; response: ClientResponse<unknown> }][];
+};
 export type ExecuteResponse = ClientResponse<unknown>;
 export type RequestLogResponse = ClientResponse<{
   log: LogEntry[];
   commitIndex: number;
+  snapshotIndex?: number;
+  snapshotTerm?: number;
 }>;
 
 export type ClusterChangeRequest = { address: NodeAddress; learner?: boolean; admissionIndex?: number };
@@ -92,6 +108,27 @@ export function isExecuteRequest(value: unknown): value is ExecuteRequest {
   if (value.command === "transaction") return isTransactionOperations(value.operations);
   return ["ping", "get", "set", "strln", "strlen", "del", "append"].includes(String(value.command)) &&
     Array.isArray(value.args) && value.args.every((arg) => typeof arg === "string");
+}
+
+export function isStateMachineSnapshot(value: unknown): value is StateMachineSnapshot {
+  return isRecord(value) && Array.isArray(value.values) && value.values.every((pair) =>
+    Array.isArray(pair) && pair.length === 2 && pair.every((part) => typeof part === "string")) &&
+    new Set(value.values.map((pair: [string, string]) => pair[0])).size === value.values.length &&
+    Array.isArray(value.sessions) && value.sessions.every((pair) =>
+      Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && pair[0].length > 0 &&
+      isRecord(pair[1]) && isNonNegativeInteger(pair[1].seq) && typeof pair[1].payload === "string" &&
+      isExecuteResponse(pair[1].response)) &&
+    new Set(value.sessions.map((pair: [string, unknown]) => pair[0])).size === value.sessions.length;
+}
+export function isInstallSnapshotRequest(value: unknown): value is InstallSnapshotRequest {
+  return isRecord(value) && isNonNegativeInteger(value.term) && typeof value.leaderId === "string" &&
+    value.leaderId.length > 0 && isNonNegativeInteger(value.snapshotIndex) && Number(value.snapshotIndex) > 0 &&
+    isNonNegativeInteger(value.snapshotTerm) && Number(value.snapshotTerm) <= Number(value.term) &&
+    isStateMachineSnapshot(value.snapshot) && isClusterConfiguration(value.snapshotConfiguration) &&
+    isNodeList(value.initialNodes);
+}
+export function isInstallSnapshotResponse(value: unknown): value is InstallSnapshotResponse {
+  return isRecord(value) && isNonNegativeInteger(value.term) && typeof value.accepted === "boolean";
 }
 
 export function isNodeAddress(value: unknown): value is NodeAddress {
@@ -165,9 +202,16 @@ export function isExecuteResponse(value: unknown): value is ExecuteResponse {
 }
 
 export function isRequestLogResponse(value: unknown): value is RequestLogResponse {
-  return isClientResponse(value, (result): result is { log: LogEntry[]; commitIndex: number } =>
+  return isClientResponse(value, (result): result is { log: LogEntry[]; commitIndex: number;
+    snapshotIndex?: number; snapshotTerm?: number } =>
     isRecord(result) && Array.isArray(result.log) && result.log.every(isLogEntry) &&
-    isNonNegativeInteger(result.commitIndex));
+    isNonNegativeInteger(result.commitIndex) &&
+    (result.snapshotIndex === undefined && result.snapshotTerm === undefined ||
+      isNonNegativeInteger(result.snapshotIndex) && isNonNegativeInteger(result.snapshotTerm) &&
+      Number(result.snapshotIndex) <= Number(result.commitIndex) &&
+      (result.log as LogEntry[]).every((entry, offset) =>
+        entry.index === Number(result.snapshotIndex) + offset + 1 &&
+        (offset !== 0 || entry.term >= Number(result.snapshotTerm)))));
 }
 
 export function isClusterChangeResponse(value: unknown): value is ClusterChangeResponse {

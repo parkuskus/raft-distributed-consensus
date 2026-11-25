@@ -45,6 +45,18 @@ test("request-log response validates log entries and commit index", () => {
   assert.equal(isRequestLogResponse({ ok: true, result: { log: [], commitIndex: -1 } }), false);
 });
 
+test("compacted request-log response validates its absolute retained boundary", () => {
+  assert.equal(isRequestLogResponse({ ok: true, result: {
+    snapshotIndex: 3, snapshotTerm: 1, commitIndex: 4,
+    log: [{ index: 4, term: 2, type: "noop" }],
+  } }), true);
+  for (const result of [
+    { snapshotIndex: 3, snapshotTerm: 1, commitIndex: 2, log: [] },
+    { snapshotIndex: 3, snapshotTerm: 1, commitIndex: 4, log: [{ index: 3, term: 2, type: "noop" }] },
+    { snapshotIndex: 3, commitIndex: 3, log: [] },
+  ]) assert.equal(isRequestLogResponse({ ok: true, result }), false);
+});
+
 test("cluster-change response validates optional phase and application errors", () => {
   assert.equal(isClusterChangeResponse({ ok: true, result: { phase: "joint" } }), true);
   assert.equal(isClusterChangeResponse({ ok: true, result: {} }), true);

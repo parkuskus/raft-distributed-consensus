@@ -1,4 +1,4 @@
-import type { ExecuteRequest, TransactionCommand } from "@raft/shared";
+import type { ExecuteRequest, RequestLogResponse, TransactionCommand } from "@raft/shared";
 
 export type CommandName = Exclude<ExecuteRequest["command"], "transaction">;
 export type ParsedInput =
@@ -103,6 +103,11 @@ export function parseTransaction(text: string):
   }
   return operations.length ? { kind: "transaction", operations } :
     { kind: "error", message: "transaction needs at least one write" };
+}
+
+export function formatLogSummary({ log, commitIndex, snapshotIndex = 0, snapshotTerm = 0 }:
+  Extract<RequestLogResponse, { ok: true }>["result"]): string {
+  return `${log.length} retained entries, compacted through #${snapshotIndex} (term ${snapshotTerm}), commitIndex ${commitIndex}`;
 }
 
 export function formatCommand(command: CommandName, args: string[]): string {

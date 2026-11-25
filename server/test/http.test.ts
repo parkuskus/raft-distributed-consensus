@@ -94,6 +94,36 @@ test("POST execute accepts one transaction and rejects an invalid operation befo
   }, handlers({ execute: async (request: unknown) => { seen.push(request); return { ok: true, result: ["OK", "OK"] }; } }));
 });
 
+test("InstallSnapshot rejects incomplete or malformed payloads at the HTTP boundary", async () => {
+  let handled = 0;
+  await withAppServer(async (baseUrl) => {
+    for (const body of [{ term: 1, leaderId: "node-1", snapshotIndex: 2, snapshotTerm: 1 },
+      { term: 1, leaderId: "node-1", snapshotIndex: -1, snapshotTerm: 1,
+        snapshot: { values: [], sessions: [] }, snapshotConfiguration: { phase: "final", voters: [leader] },
+        initialNodes: [leader] }]) {
+      const response = await fetch(`${baseUrl}/raft/install-snapshot`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { ok: false, error: "BAD_REQUEST" });
+    }
+    assert.equal(handled, 0);
+  }, handlers({ installSnapshot: async () => { handled++; return { term: 1, accepted: true }; } }));
+});
+
+test("InstallSnapshot accepts a payload larger than the normal command limit", async () => {
+  await withAppServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/raft/install-snapshot`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ term: 2, leaderId: leader.id, snapshotIndex: 1, snapshotTerm: 1,
+        snapshot: { values: [["key", "x".repeat(1024 * 1024)]], sessions: [] },
+        snapshotConfiguration: { phase: "final", voters: [leader] }, initialNodes: [leader] }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { term: 2, accepted: true });
+  }, handlers({ installSnapshot: async () => ({ term: 2, accepted: true }) }));
+});
+
 test("invalid JSON is rejected with a structured 400 response", async () => {
   await withAppServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/client/execute`, {

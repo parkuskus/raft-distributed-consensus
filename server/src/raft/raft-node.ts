@@ -8,6 +8,8 @@ import type {
   ClusterConfiguration,
   ClientResponse,
   ExecuteRequest,
+  InstallSnapshotRequest,
+  InstallSnapshotResponse,
   LogEntry,
   NodeAddress,
   NodeRole,
@@ -15,7 +17,8 @@ import type {
   RequestVoteRequest,
   RequestVoteResponse,
 } from "@raft/shared";
-import { isAdmitLearnerResponse, isAppendEntriesResponse, isExecuteRequest, isNodeAddress, isNodeList, isRequestVoteResponse } from "@raft/shared";
+import { isAdmitLearnerResponse, isAppendEntriesResponse, isExecuteRequest, isInstallSnapshotResponse,
+  isNodeAddress, isNodeList, isRequestVoteResponse } from "@raft/shared";
 import { existsSync } from "node:fs";
 import { rpc } from "../http/rpc-client.js";
 import { decideVote, lastLogPosition, quorumSize, randomElectionTimeout } from "./election.js";
@@ -34,6 +37,7 @@ const describe = (entry: LogEntry) => entry.type === "transaction"
   : entry.type;
 const range = (from: number, to: number) => from === to ? `#${from}` : `#${from}..#${to}`;
 const maxEntriesPerRpc = 64;
+const snapshotInterval = 256;
 
 type SendOutcome = "success" | "mismatch" | "failed";
 type ApplyWaiter = (response: ClientResponse<unknown>) => void;
@@ -100,7 +104,9 @@ export class RaftNode {
     const hasState = existsSync(options.statePath);
     this.state = loadState(options.statePath);
     this.initialNodes = structuredClone(this.state.initialNodes ?? options.nodes);
-    this.appliedConfiguration = { phase: "final", voters: this.initialNodes };
+    this.appliedConfiguration = structuredClone(this.state.snapshotConfiguration ?? { phase: "final", voters: this.initialNodes });
+    if (this.state.snapshot) this.stateMachine.restoreSnapshot(this.state.snapshot);
+    this.lastApplied = this.state.snapshotIndex ?? 0;
     this.membershipTimeoutMs = options.membershipTimeoutMs ?? Math.max(10_000, this.electionTimeoutMaxMs * 4);
     if (!hasState && options.learner) this.persist({ ...this.state, learner: true, initialNodes: this.initialNodes });
     const identity = configurationNodes(this.configuration).find((node) => node.id === this.address.id);
@@ -128,12 +134,21 @@ export class RaftNode {
     return this.state.log;
   }
 
+  get snapshotIndex(): number { return this.state.snapshotIndex ?? 0; }
+  private get snapshotTerm(): number { return this.state.snapshotTerm ?? 0; }
+  private get lastIndex(): number { return this.snapshotIndex + this.state.log.length; }
+  private entryAt(index: number): LogEntry | undefined { return this.state.log[index - this.snapshotIndex - 1]; }
+  private termAt(index: number): number {
+    return index === this.snapshotIndex ? this.snapshotTerm : this.entryAt(index)?.term ?? 0;
+  }
+
   get store() {
     return this.stateMachine.store;
   }
 
   get configuration(): ClusterConfiguration {
-    return structuredClone(configurationFromLog(this.initialNodes, this.state.log, this.state.commitIndex));
+    return structuredClone(configurationFromLog(this.initialNodes, this.state.log, this.state.commitIndex,
+      this.state.snapshotConfiguration));
   }
 
   get nodes(): NodeAddress[] {
@@ -167,7 +182,10 @@ export class RaftNode {
   private voterHasConfiguration(id: string, configuration: ClusterConfiguration, matchedIndex: number): boolean {
     if (configuration.phase === "final" || configuration.oldVoters.some((node) => node.id === id)) return true;
     const joint = [...this.state.log].reverse().find((entry) => entry.config && configurationKey(entry.config) === configurationKey(configuration));
-    return joint !== undefined && matchedIndex >= joint.index;
+    return (joint !== undefined && matchedIndex >= joint.index) ||
+      (this.state.snapshotConfiguration?.phase === "joint" &&
+        configurationKey(this.state.snapshotConfiguration) === configurationKey(configuration) &&
+        matchedIndex >= this.snapshotIndex);
   }
 
   private isAdmittingJoint(entry: LogEntry): boolean {
@@ -229,7 +247,9 @@ export class RaftNode {
   }
 
   private persist(nextState: RaftPersistentState): void {
-    if (nextState.log.some((entry) => entry.type === "config")) nextState = { ...nextState, initialNodes: this.initialNodes };
+    if (nextState.snapshot || nextState.log.some((entry) => entry.type === "config")) {
+      nextState = { ...nextState, initialNodes: this.initialNodes };
+    }
     saveState(this.statePath, nextState);
     this.state = nextState;
   }
@@ -253,7 +273,8 @@ export class RaftNode {
       return true;
     }
 
-    const request: RequestVoteRequest = { term, candidateId: this.address.id, ...lastLogPosition(this.state.log) };
+    const request: RequestVoteRequest = { term, candidateId: this.address.id,
+      ...lastLogPosition(this.state.log, this.snapshotIndex, this.snapshotTerm) };
     const stillCandidate = () => this.currentRole === "CANDIDATE" && this.currentTerm === term &&
       configurationKey(this.configuration) === configurationKey(configuration);
     await Promise.all(this.peers.filter((peer) => this.isVoter(peer.id)).map(async (peer) => {
@@ -299,7 +320,7 @@ export class RaftNode {
     logAction(this.address, this.currentRole,
       `won election for term ${this.currentTerm} with ${votes}/${this.voterIds.length} votes`);
     for (const peer of this.peers) {
-      this.nextIndex.set(peer.id, this.state.log.length + 1);
+      this.nextIndex.set(peer.id, this.lastIndex + 1);
       this.matchIndex.set(peer.id, 0);
     }
     // A current-term noop lets entries from earlier terms commit (Raft §5.4.2).
@@ -361,7 +382,7 @@ export class RaftNode {
   }
 
   handleAppendEntries(request: AppendEntriesRequest): AppendEntriesResponse {
-    const fail = (hint = this.state.log.length): AppendEntriesResponse => ({
+    const fail = (hint = this.lastIndex): AppendEntriesResponse => ({
       term: this.currentTerm,
       success: false,
       matchIndex: hint,
@@ -392,17 +413,18 @@ export class RaftNode {
         !Number.isSafeInteger(request.leaderCommit) || request.leaderCommit < 0 ||
         !entriesAreWellFormed(request.entries, request.prevLogIndex, request.prevLogTerm, request.term)) return fail();
 
-    const check = checkPrevLog(this.state.log, this.state.commitIndex, request.prevLogIndex, request.prevLogTerm);
+    const check = checkPrevLog(this.state.log, this.state.commitIndex, request.prevLogIndex, request.prevLogTerm,
+      this.snapshotIndex, this.snapshotTerm);
     if (!check.ok) {
       logAction(this.address, this.currentRole,
         `log mismatch at prevLogIndex ${request.prevLogIndex} from ${request.leaderId}; asking to resend after #${check.hint}`);
       return fail(check.hint);
     }
 
-    const log = mergeEntries(this.state.log, request.entries);
+    const log = mergeEntries(this.state.log, request.entries, this.snapshotIndex);
     const lastNewIndex = request.prevLogIndex + request.entries.length;
     const commitIndex = Math.max(this.state.commitIndex, Math.min(request.leaderCommit, lastNewIndex));
-    if (!validConfigurationHistory(this.initialNodes, log, commitIndex)) return fail();
+    if (!validConfigurationHistory(this.initialNodes, log, commitIndex, this.state.snapshotConfiguration)) return fail();
     // A shorter heartbeat does not confirm the follower's remaining uncommitted suffix.
     const admission = this.state.learner ? log.find((entry) =>
       entry.index <= lastNewIndex && this.isAdmittingJoint(entry)) : undefined;
@@ -418,6 +440,39 @@ export class RaftNode {
     return { term: this.currentTerm, success: true, matchIndex: lastNewIndex };
   }
 
+  handleInstallSnapshot(request: InstallSnapshotRequest): InstallSnapshotResponse {
+    const reject = (): InstallSnapshotResponse => ({ term: this.currentTerm, accepted: false });
+    if (request.term < this.currentTerm || nodeListKey(request.initialNodes) !== nodeListKey(this.initialNodes)) return reject();
+    if (request.term > this.currentTerm) this.persist({ ...this.state, currentTerm: request.term, votedFor: null });
+    this.becomeFollower(request.leaderId);
+    if (request.snapshotIndex <= this.state.commitIndex) return reject();
+    const compatible = this.termAt(request.snapshotIndex) === request.snapshotTerm;
+    const log = compatible ? this.state.log.filter((entry) => entry.index > request.snapshotIndex) : [];
+    const commitIndex = compatible ? Math.max(this.state.commitIndex, request.snapshotIndex) : request.snapshotIndex;
+    const promoted = this.state.learner && this.state.admissionIndex !== undefined &&
+      request.snapshotIndex >= this.state.admissionIndex &&
+      configurationNodes(request.snapshotConfiguration).some((node) => sameAddress(node, this.address));
+    this.persist({ ...this.state, snapshotIndex: request.snapshotIndex, snapshotTerm: request.snapshotTerm,
+      snapshot: structuredClone(request.snapshot), snapshotConfiguration: structuredClone(request.snapshotConfiguration),
+      log, commitIndex, ...(promoted ? { learner: false } : {}) });
+    this.stateMachine.restoreSnapshot(request.snapshot);
+    this.appliedConfiguration = structuredClone(request.snapshotConfiguration);
+    this.lastApplied = request.snapshotIndex;
+    this.applyCommitted();
+    logAction(this.address, this.currentRole, `installed snapshot #${request.snapshotIndex} from ${request.leaderId}`);
+    return { term: this.currentTerm, accepted: true };
+  }
+
+  compactCommitted(): void {
+    if (this.lastApplied <= this.snapshotIndex) return;
+    const index = this.lastApplied;
+    const term = this.termAt(index);
+    this.persist({ ...this.state, snapshotIndex: index, snapshotTerm: term,
+      snapshot: this.stateMachine.exportSnapshot(), snapshotConfiguration: structuredClone(this.appliedConfiguration),
+      log: this.state.log.filter((entry) => entry.index > index), initialNodes: this.initialNodes });
+    logAction(this.address, this.currentRole, `compacted committed prefix through #${index}`);
+  }
+
   private redirect<T>(operation: string): ClientResponse<T> {
     logAction(this.address, this.currentRole, this.leaderAddress
       ? `rejected ${operation}; redirecting client to Leader ${this.leaderAddress.id}`
@@ -429,7 +484,7 @@ export class RaftNode {
     const reject = (error: string): AdmitLearnerResponse => ({ term: this.currentTerm, accepted: false, error });
     if (!sameAddress(request.address, this.address)) return reject("IDENTITY_MISMATCH");
     if (request.term < this.currentTerm) return reject("STALE_TERM");
-    if (this.state.log.length > 0 && nodeListKey(request.initialNodes) !== nodeListKey(this.initialNodes)) {
+    if ((this.lastIndex > 0) && nodeListKey(request.initialNodes) !== nodeListKey(this.initialNodes)) {
       return reject("CLUSTER_MISMATCH");
     }
     // Retry/reorder must not roll back an admission or demote an already promoted voter.
@@ -494,7 +549,7 @@ export class RaftNode {
       }
       const admission: AdmitLearnerRequest = {
         term, leader: this.address, address: request.address,
-        initialNodes: this.initialNodes, admissionIndex: this.state.log.length + 1,
+        initialNodes: this.initialNodes, admissionIndex: this.lastIndex + 1,
       };
       const admitted = await rpc(request.address, "POST", "/raft/admit-learner", admission, isAdmitLearnerResponse, this.rpcTimeoutMs);
       if (this.stopped) return this.redirect("add member");
@@ -535,14 +590,17 @@ export class RaftNode {
   private async commitConfiguration(config: ClusterConfiguration, term: number, existingIndex?: number): Promise<ClusterChangeResponse> {
     if (!this.sameLeadership(term)) return this.redirect("configuration");
     const index = existingIndex ?? this.appendToLog({ type: "config", config: structuredClone(config) });
-    const entryTerm = this.state.log[index - 1].term;
+    const entryTerm = this.termAt(index);
     logAction(this.address, this.currentRole, `replicating ${config.phase} configuration #${index}; need ${this.quorumDescription()}`);
     const applied = this.waitForApply(index);
     this.advanceCommitIndex();
     this.replicateToPeers();
     await applied;
-    const entry = this.state.log[index - 1];
-    if (this.lastApplied >= index && entry?.term === entryTerm && entry.config && configurationKey(entry.config) === configurationKey(config)) {
+    const entry = this.entryAt(index);
+    if (this.lastApplied >= index && ((entry?.term === entryTerm && entry.config &&
+      configurationKey(entry.config) === configurationKey(config)) ||
+      (index === this.snapshotIndex && this.state.snapshotConfiguration &&
+        configurationKey(this.state.snapshotConfiguration) === configurationKey(config)))) {
       return { ok: true, result: { phase: config.phase } };
     }
     return this.sameLeadership(term) ? { ok: false, error: "NO_QUORUM" } : this.redirect("configuration");
@@ -561,19 +619,20 @@ export class RaftNode {
   private async completeConfiguration(term: number): Promise<ClusterChangeResponse> {
     if (!this.sameLeadership(term)) return this.redirect("configuration recovery");
     const noop = this.state.log.find((entry) => entry.term === term);
-    if (!noop) return { ok: false, error: "NO_QUORUM" };
-    const ready = this.waitForApply(noop.index);
+    if (!noop && !(this.snapshotTerm === term && this.lastApplied >= this.snapshotIndex)) return { ok: false, error: "NO_QUORUM" };
+    const ready = this.waitForApply(noop?.index ?? this.snapshotIndex);
     this.replicateToPeers();
     await ready;
     if (!this.sameLeadership(term)) return this.redirect("configuration recovery");
-    if (this.lastApplied < noop.index) return { ok: false, error: "NO_QUORUM" };
+    if (this.lastApplied < (noop?.index ?? this.snapshotIndex)) return { ok: false, error: "NO_QUORUM" };
     const current = this.configuration;
     if (current.phase === "final") return { ok: true, result: { phase: "final" } };
-    const joint = [...this.state.log].reverse().find((entry) => entry.type === "config" && entry.config?.phase === "joint")!;
-    const committed = await this.commitConfiguration(current, term, joint.index);
+    const joint = [...this.state.log].reverse().find((entry) => entry.type === "config" && entry.config?.phase === "joint");
+    const jointIndex = joint?.index ?? this.snapshotIndex;
+    const committed = await this.commitConfiguration(current, term, jointIndex);
     if (!committed.ok) return committed;
     if (!this.sameLeadership(term)) return this.redirect("configuration recovery");
-    const existing = this.state.log.find((entry) => entry.index > joint.index && entry.type === "config" && entry.config?.phase === "final");
+    const existing = this.state.log.find((entry) => entry.index > jointIndex && entry.type === "config" && entry.config?.phase === "final");
     return this.commitConfiguration({ phase: "final", voters: current.newVoters }, term, existing?.index);
   }
 
@@ -606,7 +665,7 @@ export class RaftNode {
       ? { type: "transaction", operations: request.operations, clientId: request.clientId, seq: request.seq }
       : { type: "command", command, args: request.args, clientId: request.clientId, seq: request.seq });
     logAction(this.address, this.currentRole,
-      `appended #${index} ${describe(this.state.log[index - 1])} from client ${request.clientId} seq ${request.seq}`);
+      `appended #${index} ${describe(this.entryAt(index)!)} from client ${request.clientId} seq ${request.seq}`);
     const response = this.waitForApply(index);
     this.advanceCommitIndex();
     this.replicateToPeers();
@@ -623,13 +682,13 @@ export class RaftNode {
 
     // Raft §8: learn the committed prefix by committing an entry from this term first.
     const currentTermEntry = this.state.log.find((entry) => entry.term === term);
-    if (!currentTermEntry) return { ok: false, error: "NO_QUORUM" };
-    if (this.lastApplied < currentTermEntry.index) {
-      const applied = this.waitForApply(currentTermEntry.index);
+    if (!currentTermEntry && this.snapshotTerm !== term) return { ok: false, error: "NO_QUORUM" };
+    if (this.lastApplied < (currentTermEntry?.index ?? this.snapshotIndex)) {
+      const applied = this.waitForApply(currentTermEntry?.index ?? this.snapshotIndex);
       this.replicateToPeers();
       await applied;
       if (!stillLeader()) return changed();
-      if (this.lastApplied < currentTermEntry.index) return { ok: false, error: "NO_QUORUM" };
+      if (this.lastApplied < (currentTermEntry?.index ?? this.snapshotIndex)) return { ok: false, error: "NO_QUORUM" };
     }
 
     // Every read needs its own current-term quorum; previous matchIndex values are insufficient.
@@ -643,7 +702,8 @@ export class RaftNode {
 
     logAction(this.address, this.currentRole,
       `serving request_log after quorum (${this.state.log.length} entries, commitIndex ${this.state.commitIndex})`);
-    return { ok: true, result: { log: structuredClone(this.state.log), commitIndex: this.state.commitIndex } };
+    return { ok: true, result: { log: structuredClone(this.state.log), commitIndex: this.state.commitIndex,
+      snapshotIndex: this.snapshotIndex, snapshotTerm: this.snapshotTerm } };
   }
 
   private async confirmReadQuorum(term: number, configuration = this.configuration): Promise<boolean> {
@@ -651,7 +711,7 @@ export class RaftNode {
     const index = this.state.commitIndex;
     const request: AppendEntriesRequest = {
       term, leaderId: this.address.id, prevLogIndex: index,
-      prevLogTerm: this.state.log[index - 1]?.term ?? 0, entries: [], leaderCommit: index,
+      prevLogTerm: this.termAt(index), entries: [], leaderCommit: index,
     };
     logAction(this.address, this.currentRole, `confirming read quorum at #${index} for term ${term}`);
     const acknowledgments = await Promise.all(this.peers.filter((peer) => voters.includes(peer.id)).map(async (peer) => {
@@ -700,7 +760,7 @@ export class RaftNode {
   }
 
   private appendToLog(fields: Omit<LogEntry, "index" | "term">): number {
-    const index = this.state.log.length + 1;
+    const index = this.lastIndex + 1;
     this.persist({ ...this.state, log: [...this.state.log, { index, term: this.currentTerm, ...fields }] });
     return index;
   }
@@ -729,8 +789,8 @@ export class RaftNode {
     if (this.currentRole !== "LEADER") return;
     const configuration = this.configuration;
     const commitIndex = nextCommitIndex(this.state.log, this.state.commitIndex, this.currentTerm, this.voterIds,
-      (id) => id === this.address.id ? this.state.log.length : this.matchIndex.get(id) ?? 0,
-      (ids) => configurationHasQuorum(ids, configuration));
+      (id) => id === this.address.id ? this.lastIndex : this.matchIndex.get(id) ?? 0,
+      (ids) => configurationHasQuorum(ids, configuration), this.snapshotIndex);
     if (commitIndex === this.state.commitIndex) return;
     const from = this.state.commitIndex + 1;
     this.persist({ ...this.state, commitIndex });
@@ -740,7 +800,7 @@ export class RaftNode {
 
   private applyCommitted(): void {
     while (this.lastApplied < this.state.commitIndex) {
-      const entry = this.state.log[this.lastApplied++];
+      const entry = this.entryAt(++this.lastApplied)!;
       let response: ClientResponse<unknown> = this.stateMachine.apply(entry) ?? { ok: true, result: null };
       if (entry.type === "config" && entry.config) {
         const next = entry.config;
@@ -779,6 +839,7 @@ export class RaftNode {
       this.resetElectionTimer();
     }
     this.queueConfigurationRecovery();
+    if (this.lastApplied - this.snapshotIndex >= snapshotInterval) this.compactCommitted();
   }
 
   private replicateToPeers(): void {
@@ -797,7 +858,7 @@ export class RaftNode {
         const before = this.nextIndex.get(peer.id);
         const outcome = await this.sendAppendEntries(peer);
         if (outcome === "failed" || (outcome === "mismatch" && this.nextIndex.get(peer.id) === before)) break;
-        if ((this.nextIndex.get(peer.id) ?? 1) > this.state.log.length) break;
+        if ((this.nextIndex.get(peer.id) ?? 1) > this.lastIndex) break;
       }
     } catch (error) {
       logAction(this.address, this.currentRole, `replication to ${peer.id} failed (${String(error)})`);
@@ -808,14 +869,36 @@ export class RaftNode {
 
   private async sendAppendEntries(peer: NodeAddress): Promise<SendOutcome> {
     const term = this.currentTerm;
-    const nextIndex = Math.min(this.nextIndex.get(peer.id) ?? 1, this.state.log.length + 1);
+    const nextIndex = Math.min(this.nextIndex.get(peer.id) ?? 1, this.lastIndex + 1);
+    if (nextIndex <= this.snapshotIndex) {
+      const request: InstallSnapshotRequest = { term, leaderId: this.address.id,
+        snapshotIndex: this.snapshotIndex, snapshotTerm: this.snapshotTerm,
+        snapshot: structuredClone(this.state.snapshot!), snapshotConfiguration: structuredClone(this.state.snapshotConfiguration!),
+        initialNodes: this.initialNodes };
+      const result = await rpc(peer, "POST", "/raft/install-snapshot", request, isInstallSnapshotResponse, this.rpcTimeoutMs);
+      if (this.stopped) return "failed";
+      if (result.ok && result.value.term > this.currentTerm) {
+        this.observeHigherTerm(result.value.term, `snapshot response from ${peer.id}`);
+        return "failed";
+      }
+      if (!this.sameLeadership(term) || !result.ok || result.value.term !== term) return "failed";
+      if (!result.value.accepted) {
+        this.nextIndex.set(peer.id, this.snapshotIndex + 1);
+        return "mismatch";
+      }
+      this.matchIndex.set(peer.id, Math.max(this.matchIndex.get(peer.id) ?? 0, this.snapshotIndex));
+      this.nextIndex.set(peer.id, this.snapshotIndex + 1);
+      logAction(this.address, this.currentRole, `snapshot #${this.snapshotIndex} ACK from ${peer.id}`);
+      return "success";
+    }
     const prevLogIndex = nextIndex - 1;
-    const entries = this.state.log.slice(prevLogIndex, prevLogIndex + maxEntriesPerRpc);
+    const entries = this.state.log.slice(nextIndex - this.snapshotIndex - 1,
+      nextIndex - this.snapshotIndex - 1 + maxEntriesPerRpc);
     const request: AppendEntriesRequest = {
       term,
       leaderId: this.address.id,
       prevLogIndex,
-      prevLogTerm: this.state.log[prevLogIndex - 1]?.term ?? 0,
+      prevLogTerm: this.termAt(prevLogIndex),
       entries,
       leaderCommit: this.state.commitIndex,
     };

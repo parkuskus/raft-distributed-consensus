@@ -3,6 +3,7 @@ import type { ExecuteResponse, LogEntry, RequestLogResponse } from "@raft/shared
 import {
   COMMANDS,
   formatCommand,
+  formatLogSummary,
   formatResult,
   parseInput,
   parseTransaction,
@@ -28,7 +29,8 @@ type HistoryItem = {
   status: "ok" | "error" | "unknown";
   text: string;
 };
-type LogView = { node: string; log: LogEntry[]; commitIndex: number; time: string };
+type LogView = { node: string; log: LogEntry[]; commitIndex: number;
+  snapshotIndex?: number; snapshotTerm?: number; time: string };
 
 const safeStorage = (kind: "local" | "session"): Storage | null => {
   try {
@@ -47,8 +49,8 @@ function describe(command: CommandName | "request_log", result: RedirectResult<E
     return { status: "error" as const, text: `${response.error}${leader}` };
   }
   if (command === "request_log") {
-    const { log, commitIndex } = (response as Extract<RequestLogResponse, { ok: true }>).result;
-    return { status: "ok" as const, text: `${log.length} entries, commitIndex ${commitIndex}` };
+    return { status: "ok" as const, text: formatLogSummary(
+      (response as Extract<RequestLogResponse, { ok: true }>).result) };
   }
   return { status: "ok" as const, text: formatResult(command, response.result) };
 }
@@ -305,8 +307,8 @@ export function App() {
 
           {logView && (
             <section className="panel">
-              <h2>Log from {logView.node} <span className="muted small">at {logView.time} · commitIndex {logView.commitIndex}</span></h2>
-              {logView.log.length === 0 ? <p className="muted">The log is empty.</p> : (
+              <h2>Log from {logView.node} <span className="muted small">at {logView.time} · {formatLogSummary(logView)}</span></h2>
+              {logView.log.length === 0 ? <p className="muted">No retained entries. Earlier entries may be in the snapshot.</p> : (
                 <div className="table-wrap">
                   <table>
                     <thead>
