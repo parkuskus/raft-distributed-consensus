@@ -3,8 +3,10 @@ import type { ExecuteResponse, LogEntry, RequestLogResponse } from "@raft/shared
 import {
   COMMANDS,
   formatCommand,
+  formatLogSummary,
   formatResult,
   parseInput,
+  parseTransaction,
   type CommandName,
 } from "./lib/command";
 import { DEFAULT_NODES, isValidEndpoint, loadNodes, saveNodes, usableNodes } from "./lib/address-book";
@@ -32,7 +34,8 @@ type HistoryItem = {
   status: "ok" | "error" | "unknown";
   text: string;
 };
-type LogView = { node: string; log: LogEntry[]; commitIndex: number; time: string };
+type LogView = { node: string; log: LogEntry[]; commitIndex: number;
+  snapshotIndex?: number; snapshotTerm?: number; time: string };
 type HistoryFilter = "all" | "ok" | "attention";
 type LogFilter = "all" | "committed" | "pending";
 type RightPanel = "inspector" | "membership" | "log";
@@ -136,8 +139,8 @@ function describe(command: CommandName | "request_log", result: RedirectResult<E
     return { status: "error" as const, text: `${response.error}${leader}` };
   }
   if (command === "request_log") {
-    const { log, commitIndex } = (response as Extract<RequestLogResponse, { ok: true }>).result;
-    return { status: "ok" as const, text: `${log.length} entries, commitIndex ${commitIndex}` };
+    return { status: "ok" as const, text: formatLogSummary(
+      (response as Extract<RequestLogResponse, { ok: true }>).result) };
   }
   return { status: "ok" as const, text: formatResult(command, response.result) };
 }
@@ -166,6 +169,9 @@ export function App() {
   const [value, setValue] = useState("");
   const [line, setLine] = useState("");
   const [lineError, setLineError] = useState<string | null>(null);
+  const [transactionText, setTransactionText] = useState("");
+  const [transactionError, setTransactionError] = useState<string | null>(null);
+  const [transactionEditorOpen, setTransactionEditorOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [logFilter, setLogFilter] = useState<LogFilter>("all");
   const [logQuery, setLogQuery] = useState("");
@@ -205,14 +211,20 @@ export function App() {
     setBusy(true);
     try {
       const result = await callWithRedirect(target, validNodes, executeCall({
-        command: request.command,
-        args: request.args,
-        clientId: sessionState.clientId,
-        seq: request.seq,
+        ...request,
+        clientId: session.state.clientId,
       }));
       session.complete(request.seq, result);
       setSessionState(session.state);
-      record(`#${request.seq} ${formatCommand(request.command, request.args)}`, result.hops, describe(request.command, result));
+      const label = request.command === "transaction"
+        ? `#${request.seq} transaction(${request.operations.length} writes)`
+        : `#${request.seq} ${formatCommand(request.command, request.args)}`;
+      const outcome = request.command === "transaction"
+        ? result.kind === "unknown" ? { status: "unknown" as const, text: `outcome unknown: ${result.reason}` }
+          : result.response.ok ? { status: "ok" as const, text: JSON.stringify(result.response.result) }
+            : { status: "error" as const, text: result.response.error }
+        : describe(request.command, result);
+      record(label, result.hops, outcome);
     } finally {
       setBusy(false);
     }
@@ -221,6 +233,17 @@ export function App() {
   const execute = (name: CommandName, args: string[]) => {
     if (busy || pending) return;
     const request = session.begin(name, args);
+    setSessionState(session.state);
+    void send(request);
+  };
+
+  const submitTransaction = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || pending) return;
+    const parsed = parseTransaction(transactionText);
+    if (parsed.kind === "error") { setTransactionError(parsed.message); return; }
+    setTransactionError(null);
+    const request = session.beginTransaction(parsed.operations);
     setSessionState(session.state);
     void send(request);
   };
@@ -358,8 +381,25 @@ export function App() {
               </div>
             </form>
             {lineError && <p className="error small" id="line-error" role="alert">{lineError}</p>}
+            <button type="button" className="transaction-toggle" aria-expanded={transactionEditorOpen}
+              aria-controls="transaction-editor" onClick={() => setTransactionEditorOpen((open) => !open)}>
+              <span>Atomic transaction</span>
+              <ChevronIcon direction={transactionEditorOpen ? "up" : "down"} />
+            </button>
+            {transactionEditorOpen && <div id="transaction-editor" className="transaction-editor">
+              <form className="transaction-form" onSubmit={submitTransaction}>
+                <label htmlFor="transaction-commands">One write command per line</label>
+                <textarea id="transaction-commands" value={transactionText} aria-invalid={transactionError !== null}
+                  aria-describedby={transactionError ? "transaction-error" : undefined}
+                  placeholder={'set("k", "A")\nappend("k", "B")'}
+                  onChange={(event) => { setTransactionText(event.target.value); if (transactionError) setTransactionError(null); }} />
+                <button type="submit" className="primary" disabled={locked}>Run transaction</button>
+              </form>
+              {transactionError && <p className="error small" id="transaction-error" role="alert">{transactionError}</p>}
+            </div>}
             {pending && !busy && <div className="pending" role="status">
-              <div><strong>Request #{pending.seq} needs retry</strong><p className="mono">{formatCommand(pending.command, pending.args)}</p>
+              <div><strong>Request #{pending.seq} needs retry</strong><p className="mono">{pending.command === "transaction"
+                ? `transaction(${pending.operations.length} writes)` : formatCommand(pending.command, pending.args)}</p>
                 <p>Resend this same request before another data command.</p></div>
               <button type="button" className="primary" disabled={!target} onClick={() => void send(pending)}>Retry</button>
             </div>}
@@ -459,7 +499,7 @@ export function App() {
 
           <section id="inspector-log" role="tabpanel" hidden={rightPanel !== "log"} className="inspector-content inspector-log">
             <div className="panel-heading">
-              <div><h2>Leader log</h2>{logView && <p>From {logView.node} · commit #{logView.commitIndex}</p>}</div>
+              <div><h2>Leader log</h2>{logView && <p>From {logView.node} · {formatLogSummary(logView)}</p>}</div>
               <button type="button" disabled={busy || !target} onClick={() => void requestLog(true)}>
                 {logView ? "Refresh" : "Fetch log"}
               </button>
@@ -475,14 +515,15 @@ export function App() {
                   </button>)}
               </div>
               <p className="log-count">{visibleLog.length} of {logView.log.length} entries · fetched {logView.time}</p>
-              {visibleLog.length === 0 ? <p className="empty-filter">{logView.log.length === 0 ? "The log is empty." : "No entries match this view."}</p> :
+              {visibleLog.length === 0 ? <p className="empty-filter">{logView.log.length === 0 ? "No retained entries. Earlier entries may be in the snapshot." : "No entries match this view."}</p> :
                 <div className="table-wrap"><table>
                   <thead><tr><th>Index</th><th>Term</th><th>Entry</th><th>Status</th></tr></thead>
                   <tbody>{visibleLog.map((entry) => <tr key={entry.index}>
                     <td className="mono">#{entry.index}</td><td>{entry.term}</td>
-                    <td className="mono entry-detail">{entry.type === "command" && entry.command
-                      ? [entry.command, ...(entry.args ?? []).map((arg) => JSON.stringify(arg))].join(" ")
-                      : entry.type === "config" ? JSON.stringify(entry.config) : "—"}</td>
+                    <td className="mono entry-detail">{entry.type === "transaction" ? JSON.stringify(entry.operations)
+                      : entry.type === "command" && entry.command
+                        ? [entry.command, ...(entry.args ?? []).map((arg) => JSON.stringify(arg))].join(" ")
+                        : entry.type === "config" ? JSON.stringify(entry.config) : "—"}</td>
                     <td>{entry.index <= logView.commitIndex ? "Committed" : "Pending"}</td>
                   </tr>)}</tbody>
                 </table></div>}

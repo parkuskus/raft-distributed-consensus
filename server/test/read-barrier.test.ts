@@ -201,6 +201,34 @@ test("a single voter satisfies the read barrier without adding another log entry
   const result = await node.requestLog();
 
   assert.equal(result.ok, true);
-  if (result.ok) assert.deepEqual(result.result, { log: node.log, commitIndex: 1 });
+  if (result.ok) assert.deepEqual(result.result, { log: node.log, commitIndex: 1, snapshotIndex: 0, snapshotTerm: 0 });
   assert.equal(node.log.length, 1);
+});
+
+test("automatic compaction retains an absolute boundary after 256 applied entries and restart", async (context) => {
+  const { node, statePath } = fixture(context, 1);
+  assert.equal(await node.startElection(), true);
+  for (let seq = 1; seq <= 255; seq++) {
+    assert.deepEqual(await node.execute({ command: "set", args: ["key", String(seq)], clientId: "compact", seq }),
+      { ok: true, result: "OK" });
+  }
+  assert.equal(node.snapshotIndex, 256);
+  assert.equal(node.log.length, 0);
+  const disk = loadState(statePath);
+  assert.equal(disk.snapshotIndex, 256);
+  assert.deepEqual(disk.snapshot?.values, [["key", "255"]]);
+  const result = await node.requestLog();
+  assert.equal(result.ok, true);
+  if (result.ok) assert.deepEqual(result.result,
+    { log: [], commitIndex: 256, snapshotIndex: 256, snapshotTerm: 1 });
+  node.stop();
+  const recovered = new RaftNode({ address: node.address, nodes: [node.address], statePath });
+  context.after(() => recovered.stop());
+  await recovered.start();
+  assert.equal(recovered.store.get("key"), "255");
+  assert.equal(recovered.snapshotIndex, 256);
+  assert.equal(await recovered.startElection(), true);
+  assert.deepEqual(await recovered.execute({ command: "set", args: ["key", "bad"], clientId: "compact", seq: 255 }),
+    { ok: false, error: "REQUEST_CONFLICT" });
+  assert.equal(recovered.store.get("key"), "255");
 });

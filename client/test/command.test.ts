@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatCommand, formatResult, parseInput } from "../src/lib/command";
+import { formatCommand, formatResult, parseInput, parseTransaction } from "../src/lib/command";
 
 test("shell form parses commands, quoted values, and empty strings", () => {
   assert.deepEqual(parseInput("ping"), { kind: "execute", command: "ping", args: [] });
@@ -46,4 +46,16 @@ test("results are formatted like the reference examples", () => {
   assert.equal(formatResult("set", "OK"), "OK");
   assert.equal(formatResult("ping", "PONG"), "PONG");
   assert.equal(formatCommand("set", ["3", ""]), 'set "3" ""');
+});
+
+test("transaction parser accepts ordered writes and rejects a malformed middle line", () => {
+  assert.deepEqual(parseTransaction('set("k", "")\nappend k "x"\ndel k'), {
+    kind: "transaction", operations: [
+      { command: "set", args: ["k", ""] }, { command: "append", args: ["k", "x"] },
+      { command: "del", args: ["k"] },
+    ],
+  });
+  assert.deepEqual(parseTransaction('set k x\nget k\nappend k y'),
+    { kind: "error", message: "line 2 must be set, append, or del" });
+  assert.equal(parseTransaction(" \n ").kind, "error");
 });

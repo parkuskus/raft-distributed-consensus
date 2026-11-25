@@ -115,3 +115,22 @@ test("state with a log entry from a future term is rejected", () => {
     assert.throws(() => loadState(path), /Invalid Raft state/);
   });
 });
+
+test("durable snapshot retains an absolute suffix and rejects missing or malformed snapshot", () => {
+  withTempDirectory((directory) => {
+    const path = join(directory, "state.json");
+    const base = { currentTerm: 3, votedFor: null, commitIndex: 3,
+      log: [{ index: 4, term: 3, type: "noop" as const }] };
+    const snapshot = { values: [["k", "value"]], sessions: [] };
+    const voters = [{ id: "n", host: "127.0.0.1", port: 7001 }];
+    const state = { ...base, initialNodes: voters, snapshotIndex: 3, snapshotTerm: 2, snapshot,
+      snapshotConfiguration: { phase: "final" as const, voters } };
+    saveState(path, state);
+    assert.deepEqual(loadState(path), state);
+    for (const broken of [{ ...state, snapshot: undefined }, { ...state, snapshotIndex: 5 },
+      { ...state, snapshotTerm: 4 }, { ...state, snapshot: { values: [["k", 2]], sessions: [] } }]) {
+      writeFileSync(path, JSON.stringify(broken));
+      assert.throws(() => loadState(path), /Invalid Raft state/);
+    }
+  });
+});

@@ -8,17 +8,20 @@ import type {
   ClusterChangeResponse,
   ClientResponse,
   ExecuteRequest,
+  InstallSnapshotRequest,
+  InstallSnapshotResponse,
   NodeAddress,
   RequestLogResponse,
   RequestVoteRequest,
   RequestVoteResponse,
 } from "@raft/shared";
-import { isAdmitLearnerRequest, isLogEntry } from "@raft/shared";
+import { isAdmitLearnerRequest, isExecuteRequest, isInstallSnapshotRequest, isLogEntry } from "@raft/shared";
 
 type MaybePromise<T> = T | Promise<T>;
 export type HttpHandlers = {
   admitLearner?: (request: AdmitLearnerRequest) => MaybePromise<AdmitLearnerResponse>;
   appendEntries: (request: AppendEntriesRequest) => MaybePromise<AppendEntriesResponse>;
+  installSnapshot?: (request: InstallSnapshotRequest) => MaybePromise<InstallSnapshotResponse>;
   requestVote: (request: RequestVoteRequest) => MaybePromise<RequestVoteResponse>;
   execute: (request: ExecuteRequest) => MaybePromise<ClientResponse<unknown>>;
   requestLog: () => MaybePromise<RequestLogResponse>;
@@ -46,10 +49,7 @@ const validators: Record<string, (body: unknown) => boolean> = {
     Array.isArray(body.entries) && body.entries.every(isLogEntry) && isInteger(body.leaderCommit),
   requestVote: (body) => isRecord(body) && isInteger(body.term) && isString(body.candidateId) &&
     isInteger(body.lastLogIndex) && isInteger(body.lastLogTerm),
-  execute: (body) => isRecord(body) &&
-    ["ping", "get", "set", "strln", "strlen", "del", "append"].includes(String(body.command)) &&
-    Array.isArray(body.args) && body.args.every((arg) => typeof arg === "string") &&
-    isString(body.clientId) && isInteger(body.seq),
+  execute: isExecuteRequest,
   clusterChange: (body) => isRecord(body) && isAddress(body.address) &&
     (body.learner === undefined || typeof body.learner === "boolean") &&
     (body.admissionIndex === undefined || (isInteger(body.admissionIndex) && Number(body.admissionIndex) > 0)),
@@ -63,12 +63,12 @@ function sendJson(response: ServerResponse, status: number, body: unknown) {
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request: IncomingMessage): Promise<unknown> {
+async function readJson(request: IncomingMessage, limit = maxBodyBytes): Promise<unknown> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > maxBodyBytes) throw new Error("BODY_TOO_LARGE");
+    if (size > limit) throw new Error("BODY_TOO_LARGE");
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -89,7 +89,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
       // The demo script says strlen while the spec says strln; both run the same command.
       handle: (body) => {
         const request = body as ExecuteRequest;
-        return handlers.execute(String(request.command) === "strlen" ? { ...request, command: "strln" } : request);
+        if (String(request.command) === "strlen") {
+          return handlers.execute({ ...(request as Extract<ExecuteRequest, { args: string[] }>), command: "strln" });
+        }
+        return handlers.execute(request);
       },
     },
     "GET /client/request-log": {
@@ -111,6 +114,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
   if (handlers.admitLearner) routes["POST /raft/admit-learner"] = {
     method: "POST", validate: isAdmitLearnerRequest,
     handle: (body) => handlers.admitLearner!(body as AdmitLearnerRequest),
+  };
+  if (handlers.installSnapshot) routes["POST /raft/install-snapshot"] = {
+    method: "POST", validate: isInstallSnapshotRequest,
+    handle: (body) => handlers.installSnapshot!(body as InstallSnapshotRequest),
   };
 
   return createServer(async (request, response) => {
@@ -138,7 +145,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
 
     let body: unknown;
     try {
-      body = route.method === "POST" ? await readJson(request) : undefined;
+      // shortcut: snapshots are capped at 16 MiB, use chunked transfer for larger stores.
+      body = route.method === "POST"
+        ? await readJson(request, route === routes["POST /raft/install-snapshot"] ? 16 * maxBodyBytes : maxBodyBytes)
+        : undefined;
     } catch (error) {
       const tooLarge = error instanceof Error && error.message === "BODY_TOO_LARGE";
       sendJson(response, tooLarge ? 413 : 400, {

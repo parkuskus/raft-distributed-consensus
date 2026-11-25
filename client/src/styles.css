@@ -38,15 +38,15 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.025em; }
 h2 { font-size: 1.35rem; margin-bottom: 0; }
 h3 { font-size: 0.98rem; margin-bottom: 0; }
 p { line-height: 1.55; }
-button, input, select { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.55; }
 button:focus-visible, a:focus-visible, summary:focus-visible,
-input:focus-visible, select:focus-visible {
+input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 3px solid #b19a7b;
   outline-offset: 2px;
 }
-input, select {
+input, select, textarea {
   width: 100%;
   min-width: 0;
   min-height: 42px;
@@ -57,10 +57,10 @@ input, select {
   border-radius: 10px;
   transition: border-color 160ms, box-shadow 160ms;
 }
-input:hover:not(:disabled), select:hover:not(:disabled) { border-color: var(--accent-light); }
-input:focus, select:focus { border-color: var(--accent); }
-input::placeholder { color: var(--muted); }
-input[aria-invalid="true"] { border-color: var(--error); background: var(--error-bg); }
+input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover { border-color: var(--accent-light); }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--error); background: var(--error-bg); }
 input:disabled { background: var(--surface-soft); color: var(--muted); }
 button {
   min-height: 40px;
@@ -595,6 +595,15 @@ td.mono { font-size: 0.76rem; }
 .line-form { grid-template-columns: auto minmax(0, 1fr); gap: 5px; padding: 3px 8px; border-radius: 5px; background: var(--surface-soft); }
 .line-form input { min-height: 30px; font-size: 0.68rem; }
 .prompt-symbol { font-size: 0.8rem; }
+.transaction-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 36px; margin-top: 10px; padding: 6px 1px; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--muted); text-align: left; font-size: 0.72rem; font-weight: 500; box-shadow: none; }
+.transaction-toggle:hover:not(:disabled) { border-color: var(--border); background: transparent; color: var(--accent); }
+.transaction-toggle .ui-chevron { flex: 0 0 13px; width: 13px; height: 13px; }
+.transaction-editor { padding: 3px 0 2px; }
+.transaction-form { display: grid; gap: 6px; }
+.transaction-form label { color: var(--muted); font-size: 0.68rem; }
+.transaction-form textarea { width: 100%; min-height: 86px; padding: 7px 8px; border-radius: 5px; background: var(--surface-soft); color: var(--text); font: 0.68rem/1.5 var(--mono); resize: vertical; }
+.transaction-form button { justify-self: start; min-height: 32px; padding: 6px 9px; border-radius: 5px; font-size: 0.69rem; box-shadow: none; }
+.transaction-editor .error { margin: 6px 0 0; font-size: 0.68rem; }
 .pending { align-items: flex-start; flex-direction: column; gap: 8px; margin-top: 11px; padding: 10px; border-radius: 5px; }
 .pending p { font-size: 0.7rem; }
 .pending button { min-height: 31px; padding: 6px 9px; border-radius: 5px; box-shadow: none; }
