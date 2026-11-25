@@ -152,6 +152,7 @@ export function App() {
   const [targetId, setTargetId] = useState(() => nodes[0]?.id ?? "");
   const [rightPanel, setRightPanel] = useState<RightPanel>("inspector");
   const [isConfigurationCollapsed, setIsConfigurationCollapsed] = useState(false);
+  const [isInspectorCollapsed, setIsInspectorCollapsed] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
   const [isAddressEditorOpen, setIsAddressEditorOpen] = useState(false);
   const [addressEditIndex, setAddressEditIndex] = useState(0);
@@ -308,14 +309,8 @@ export function App() {
     setConfirmation(null);
   };
 
-  return <div className={`raft-app${isConfigurationCollapsed ? " configuration-collapsed" : ""}${isTraceOpen ? " trace-open" : ""}`}>
+  return <div className={`raft-app${isConfigurationCollapsed ? " configuration-collapsed" : ""}${isInspectorCollapsed ? " inspector-collapsed" : ""}${isTraceOpen ? " trace-open" : ""}`}>
     <header className="raft-header">
-      <div className="header-brand">
-        <button type="button" className="configuration-toggle" aria-label={isConfigurationCollapsed ? "Show configuration" : "Hide configuration"}
-          aria-expanded={!isConfigurationCollapsed} onClick={() => setIsConfigurationCollapsed((collapsed) => !collapsed)}>
-          <span aria-hidden="true">☰</span>
-        </button>
-      </div>
       <div className="header-tools">
         <span className="target-context">Target <strong>{target?.id ?? "None"}</strong></span>
         <button type="button" className="session-copy" onClick={() => void copyClientId()}
@@ -326,7 +321,7 @@ export function App() {
     </header>
 
     <main className="raft-layout">
-      <aside className="config-panel" aria-label="Command controls">
+      <aside id="config-panel" className="config-panel" aria-label="Command controls">
         <section className="config-section console-panel" id="console" aria-labelledby="console-title">
           <div className="section-heading"><h2 id="console-title">Command</h2>{busy && <span className="busy-label" role="status"><span className="spinner" /> Waiting…</span>}</div>
           <form className="command-form" onSubmit={submitForm}>
@@ -367,7 +362,26 @@ export function App() {
         <TopologyPanel nodes={validNodes} selectedId={target?.id} onSelect={setTargetId} onSnapshot={setProbeSnapshot} />
       </section>
 
-      <aside className="inspector-panel" aria-label="Node inspector">
+      <aside id="inspector-panel" className={`inspector-panel${isInspectorCollapsed ? " is-collapsed" : ""}`} aria-label="Node inspector">
+        <div className="sidebar-visibility-controls" role="group" aria-label="Sidebar visibility">
+          <button type="button" className="sidebar-visibility-control"
+            aria-label={isConfigurationCollapsed ? "Show left sidebar" : "Hide left sidebar"}
+            title={isConfigurationCollapsed ? "Show left sidebar" : "Hide left sidebar"}
+            aria-expanded={!isConfigurationCollapsed} aria-controls="config-panel"
+            onClick={() => setIsConfigurationCollapsed((collapsed) => !collapsed)}>
+            <ChevronIcon direction={isConfigurationCollapsed ? "right" : "left"} />
+            <span>Left</span>
+          </button>
+          <button type="button" className="sidebar-visibility-control"
+            aria-label={isInspectorCollapsed ? "Show right sidebar" : "Hide right sidebar"}
+            title={isInspectorCollapsed ? "Show right sidebar" : "Hide right sidebar"}
+            aria-expanded={!isInspectorCollapsed} aria-controls="inspector-panel"
+            onClick={() => setIsInspectorCollapsed((collapsed) => !collapsed)}>
+            <ChevronIcon direction={isInspectorCollapsed ? "left" : "right"} />
+            <span>Right</span>
+          </button>
+        </div>
+        {!isInspectorCollapsed && <>
         <div className="inspector-tabs" role="tablist" aria-label="Inspector views">
           {([ ["inspector", "Node"], ["membership", "Membership"], ["log", "Log"] ] as const).map(([id, label]) =>
             <button type="button" role="tab" key={id} aria-selected={rightPanel === id}
@@ -476,6 +490,7 @@ export function App() {
               </table></div>}
           </> : <p className="muted">Fetch the Leader log to inspect replicated entries.</p>}
         </section>
+        </>}
       </aside>
     </main>
 
