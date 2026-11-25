@@ -109,7 +109,6 @@ export function App() {
   const validNodes = useMemo(() => usableNodes(nodes), [nodes]);
   const target = validNodes.find((node) => node.id === targetId) ?? validNodes[0];
   const pending = sessionState.pending;
-  const latest = history[0];
   const currentProbe = probeSnapshot?.addresses === JSON.stringify(validNodes.map(({ id, url }) => [id, url]))
     ? probeSnapshot : null;
   const selectedProbe: ProbeObservation | undefined = target
@@ -414,13 +413,14 @@ export function App() {
         </div>
       </div>
       {isTraceOpen && <div className="trace-content">
-        {latest && <div className={`latest-result ${latest.status}`} aria-live="polite">
-          <strong className="mono">{latest.text}</strong><span>{latest.label} · {latest.time}</span>
-        </div>}
         {history.length === 0 ? <p className="trace-empty">Send a command to see results and redirect paths here.</p> :
           visibleHistory.length === 0 ? <p className="trace-empty">No results in this filter.</p> :
             <ol className="history">{visibleHistory.map((item) => <li key={item.id} className={`history-item ${item.status}`}>
-              <div className="history-top"><span className="mono">{item.label}</span><time>{item.time}</time></div>
+              <div className="history-top">
+                <span className="mono">{item.label}</span>
+                <span className={`history-status ${item.status}`}>{item.status === "ok" ? "Success" : item.status === "error" ? "Issue" : "Unknown"}</span>
+                <time>{item.time}</time>
+              </div>
               <div className={`result ${item.status}`}>{item.text}</div>
               {item.hops.length > 0 && <div className="hops small" aria-label="Request route">{item.hops.map((hop, index) =>
                 <span key={index} className="hop">
