@@ -9,45 +9,30 @@ type Props = {
   onSnapshot?: (snapshot: TopologySnapshot) => void;
 };
 
-const CARD_WIDTH = 210;
-const CARD_HEIGHT = 86;
+const NODE_WIDTH = 116;
+const NODE_HEIGHT = 114;
 const COLUMNS = 3;
 const COLUMN_GAP = 310;
 const ROW_GAP = 156;
 
-function position(index: number, count: number, compact: boolean) {
+function position(index: number, count: number) {
   const row = Math.floor(index / COLUMNS);
   const first = row * COLUMNS;
   const rowCount = Math.min(COLUMNS, count - first);
   const column = index - first;
-  const centerX = compact ? 380 : 480;
-  const columnGap = compact ? 245 : COLUMN_GAP;
-  return { x: centerX + (column - (rowCount - 1) / 2) * columnGap, y: 88 + row * ROW_GAP };
+  return { x: 480 + (column - (rowCount - 1) / 2) * COLUMN_GAP, y: 88 + row * ROW_GAP };
 }
 
-function lineBetween(from: { x: number; y: number }, to: { x: number; y: number }, compact: boolean) {
+function lineBetween(from: { x: number; y: number }, to: { x: number; y: number }) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  const cardWidth = compact ? 170 : CARD_WIDTH;
-  const offset = Math.min(dx === 0 ? Infinity : (cardWidth / 2 + 8) / Math.abs(dx),
-    dy === 0 ? Infinity : (CARD_HEIGHT / 2 + 8) / Math.abs(dy));
+  const offset = (Math.max(NODE_WIDTH, NODE_HEIGHT) / 2 + 8) / Math.hypot(dx, dy);
   return {
     x1: from.x + dx * offset,
     y1: from.y + dy * offset,
     x2: to.x - dx * offset,
     y2: to.y - dy * offset,
   };
-}
-
-function statusLabel(observation?: ProbeObservation) {
-  switch (observation?.kind) {
-    case "leader": return "Leader · PONG";
-    case "not-leader": return "Follower";
-    case "no-quorum": return "No quorum";
-    case "failed": return "No response";
-    case "error": return "Error";
-    default: return "Not checked";
-  }
 }
 
 const shorten = (value: string, max: number) =>
@@ -60,7 +45,6 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
   const addresses = JSON.stringify(nodes.map(({ id, url }) => [id, url]));
   const current = snapshot?.addresses === addresses ? snapshot : null;
   const canvasWidth = 960;
-  const cardWidth = CARD_WIDTH;
   const height = Math.ceil(nodes.length / COLUMNS) * ROW_GAP + 22;
 
   const scan = async () => {
@@ -112,12 +96,12 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
           </defs>
           <rect width={canvasWidth} height={height} fill={`url(#topology-grid-${idPrefix})`} />
           {links.map(({ from, to }) => <line key={`${from}-${to}`} className="topology-link"
-            {...lineBetween(position(from, nodes.length, false), position(to, nodes.length, false), false)}
+            {...lineBetween(position(from, nodes.length), position(to, nodes.length))}
             markerEnd={`url(#topology-arrow-${idPrefix})`} />)}
           {nodes.map((node, index) => {
             const observation = current?.observations[index];
             const selected = selectedId === node.id;
-            const point = position(index, nodes.length, false);
+            const point = position(index, nodes.length);
             return <g key={`${index}-${node.id}`} className={`topology-node ${observation?.kind ?? "unchecked"}${selected ? " selected" : ""}`}
               transform={`translate(${point.x} ${point.y})`} role="button" tabIndex={0}
               aria-pressed={selected} aria-label={`Select ${node.id} at ${node.url} as target. ${observation?.detail ?? "Not checked"}`}
@@ -128,13 +112,14 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
                   onSelect(node.id);
                 }
               }}>
-              <title>{`${node.id} · ${node.url} · ${observation?.detail ?? "Not checked"}`}</title>
-              <rect className="topology-node-card" x={-cardWidth / 2} y={-CARD_HEIGHT / 2}
-                width={cardWidth} height={CARD_HEIGHT} rx="13" />
-              <text className="topology-node-name" x="-89" y="-16">{shorten(node.id, 19)}</text>
-              <circle className="topology-node-dot" cx={cardWidth / 2 - 12} cy="-22" r="5" />
-              <text className="topology-node-url" x="-89" y="4">{shorten(node.url, 29)}</text>
-              <text className="topology-node-status" x="-89" y="28">{statusLabel(observation)}</text>
+              <title>{node.id}</title>
+              <path className="topology-node-shell" d="M-46 -56 H46 Q57 -56 57 -45 V14 Q57 23 49 28 L7 52 Q0 56 -7 52 L-49 28 Q-57 23 -57 14 V-45 Q-57 -56 -46 -56Z" />
+              <circle className="topology-node-halo" cx="0" cy="-12" r="31" />
+              <path className="topology-node-cube-top" d="M0 -37 22 -24 0 -11 -22 -24Z" />
+              <path className="topology-node-cube-left" d="M-22 -24 0 -11 0 15 -22 2Z" />
+              <path className="topology-node-cube-right" d="M22 -24 0 -11 0 15 22 2Z" />
+              <path className="topology-node-cube-outline" d="M-22 -24 0 -11 22 -24 M0 -11 V15 M-22 -24 V2 L0 15 22 2 V-24" />
+              <text className="topology-node-name" x="0" y="42" textAnchor="middle">{shorten(node.id, 15)}</text>
             </g>;
           })}
         </svg>
@@ -142,6 +127,7 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
       <div className="topology-legend">
         <span><i className="legend-dot leader" /> PONG: Leader with quorum</span>
         <span><i className="legend-dot not-leader" /> Not Leader reply</span>
+        <span><i className="legend-dot unavailable" /> No response / no quorum</span>
         <span><i className="legend-line" /> Arrow: reported Leader hint</span>
       </div>
     </>}
