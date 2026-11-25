@@ -7,6 +7,12 @@ export type ProbeObservation = {
   leaderHint?: string;
 };
 
+export type TopologySnapshot = {
+  addresses: string;
+  checkedAt: string;
+  observations: ProbeObservation[];
+};
+
 export function classifyProbe(result: Transport<ExecuteResponse>): ProbeObservation {
   if (!result.ok) return { kind: "failed", detail: result.reason };
 
