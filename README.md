@@ -77,7 +77,45 @@ docker compose config --quiet
 docker compose --profile membership-demo config --quiet
 ```
 
-For the full failover, replication, membership, and network impairment walkthrough, see [docs/demo.md](docs/demo.md). Do not remove Docker volumes if you need to preserve node state.
+For failover, replication, and membership scenarios, use the running client and follow the node logs. Do not remove Docker volumes if you need to preserve node state.
+
+### Network impairment (`tc`)
+
+In this Docker Compose setup, inter-node traffic uses the bridge interface `eth0`; the `lo` interface shown in the assignment example does not carry Raft RPC traffic here. Verify the peer route on each node, then use `eth0` consistently:
+
+```sh
+for NODE in node-1 node-2 node-3 node-4; do
+  echo "$NODE"
+  docker compose exec -T "$NODE" sh -c '
+    PEER=node-1
+    [ "$RAFT_NODE_ID" != node-1 ] || PEER=node-2
+    PEER_IP=$(getent ahostsv4 "$PEER" | awk "NR == 1 {print \$1}")
+    ip -4 route get "$PEER_IP"
+  '
+done
+```
+
+After confirming the routes show `dev eth0`, apply impairment and check the increased RTT:
+
+```sh
+IFACE=eth0
+for NODE in node-1 node-2 node-3 node-4; do
+  docker compose exec -T "$NODE" /app/scripts/tc-add.sh "$IFACE"
+  docker compose exec -T "$NODE" tc qdisc show dev "$IFACE"
+done
+docker compose exec -T node-1 ping -n -c 10 -W 2 node-2
+```
+
+Remove the impairment from the same interface when finished:
+
+```sh
+IFACE=eth0
+for NODE in node-1 node-2 node-3 node-4; do
+  docker compose exec -T "$NODE" /app/scripts/tc-del.sh "$IFACE"
+done
+```
+
+The assignment handout specifies `lo`; confirm through the course Q&A that using the Docker bridge interface is acceptable for the demo.
 
 ## Contributor
 
