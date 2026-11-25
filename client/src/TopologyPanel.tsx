@@ -115,10 +115,17 @@ export function TopologyPanel({ nodes, selectedId, onSelect, onSnapshot }: Props
               <title>{node.id}</title>
               <path className="topology-node-shell" d="M-46 -56 H46 Q57 -56 57 -45 V14 Q57 23 49 28 L7 52 Q0 56 -7 52 L-49 28 Q-57 23 -57 14 V-45 Q-57 -56 -46 -56Z" />
               <circle className="topology-node-halo" cx="0" cy="-12" r="31" />
-              <path className="topology-node-cube-top" d="M0 -37 22 -24 0 -11 -22 -24Z" />
-              <path className="topology-node-cube-left" d="M-22 -24 0 -11 0 15 -22 2Z" />
-              <path className="topology-node-cube-right" d="M22 -24 0 -11 0 15 22 2Z" />
-              <path className="topology-node-cube-outline" d="M-22 -24 0 -11 22 -24 M0 -11 V15 M-22 -24 V2 L0 15 22 2 V-24" />
+              <g className="topology-node-server" aria-hidden="true">
+                <rect className="topology-node-server-row" x="-20" y="-34" width="40" height="11" rx="4" />
+                <rect className="topology-node-server-row" x="-20" y="-18" width="40" height="11" rx="4" />
+                <rect className="topology-node-server-row" x="-20" y="-2" width="40" height="11" rx="4" />
+                <circle className="topology-node-server-port" cx="-12" cy="-28.5" r="1.7" />
+                <circle className="topology-node-server-port" cx="-12" cy="-12.5" r="1.7" />
+                <circle className="topology-node-server-port" cx="-12" cy="3.5" r="1.7" />
+                <path className="topology-node-server-line" d="M-6 -28.5 H12 M-6 -12.5 H12 M-6 3.5 H12" />
+              </g>
+              {observation?.kind === "leader" && <path className="topology-leader-crown"
+                d="M-15 -47  -11 -56 -4 -49 0 -58 5 -49 12 -55 15 -47 12 -40 H-12Z" aria-hidden="true" />}
               <text className="topology-node-name" x="0" y="42" textAnchor="middle">{shorten(node.id, 15)}</text>
             </g>;
           })}
