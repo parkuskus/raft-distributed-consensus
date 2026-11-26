@@ -416,3 +416,33 @@ test("dead nodes stay in the voter configuration and last voter/endpoint conflic
     assert.deepEqual(await member.node.add({ address: { ...addresses[0], id: "different" } }), { ok: false, error: "ADDRESS_CONFLICT" });
   });
 });
+
+test("removing a member whose add timed out during catch-up stops all replication to it", async () => {
+  await withCluster(3, 2, async (members, addresses) => {
+    const leader = members[0].node;
+    assert.equal(await leader.startElection(), true);
+    const stuck = members[2];
+    await new Promise<void>((resolve) => { stuck.server!.close(() => resolve()); stuck.server!.closeAllConnections(); });
+    let appendEntries = 0;
+    stuck.server = createHttpServer({
+      admitLearner: (request) => stuck.node.handleAdmitLearner(request),
+      appendEntries: () => { appendEntries++; return { term: leader.currentTerm, success: false, matchIndex: 0 }; },
+      requestVote: (request) => stuck.node.handleRequestVote(request),
+      execute: (request) => stuck.node.execute(request), requestLog: () => stuck.node.requestLog(),
+      join: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+      add: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+      remove: async () => ({ ok: false, error: "NOT_IMPLEMENTED" }),
+    }).listen(addresses[2].port, addresses[2].host);
+    await once(stuck.server, "listening");
+
+    assert.deepEqual(await leader.add({ address: addresses[2] }), { ok: false, error: "CATCHUP_TIMEOUT" });
+    assert.ok(appendEntries > 0, "the Leader tried to catch the new member up");
+
+    assert.deepEqual(await leader.remove({ address: addresses[2] }), { ok: true, result: { phase: "final" } });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const afterRemove = appendEntries;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(appendEntries, afterRemove, "no RPCs to a removed member");
+    assert.deepEqual(leader.voterIds.sort(), [addresses[0].id, addresses[1].id].sort());
+  });
+});

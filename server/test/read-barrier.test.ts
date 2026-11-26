@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { promises as dnsPromises } from "node:dns";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +31,7 @@ function fixture(context: TestContext, size = 4) {
   });
   let append: (request: AppendEntriesRequest) => AppendEntriesResponse | Promise<AppendEntriesResponse> = ack;
   const requests: AppendEntriesRequest[] = [];
+  context.mock.method(dnsPromises, "lookup", async () => ({ address: "127.0.0.1", family: 4 }));
   context.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
     const url = new URL(input);
     const request = JSON.parse(String(init.body));
