@@ -59,3 +59,44 @@ test("strln counts Unicode code points instead of UTF-16 code units", () => {
 test("ping returns PONG", () => {
   assert.equal(new KVStore().ping(), "PONG");
 });
+
+// Values are what the demo script in the spec (section 6) must print, step by step.
+test("demo script sequence produces the values the spec expects at every step", () => {
+  const store = new KVStore();
+  // Log Replication demo
+  store.set("1", "A");
+  store.append("1", "BC");
+  store.set("2", "SI");
+  store.append("2", "S");
+  assert.equal(store.get("1"), "ABC");
+  assert.equal(store.get("2"), "SIS");
+  // Leader Election demo
+  assert.equal(store.strln("1"), 3);
+  assert.equal(store.strln("2"), 3);
+  assert.equal(store.del("1"), "ABC");
+  store.append("2", "TE");
+  store.append("2", "R");
+  assert.equal(store.set("3", ""), "OK");
+  store.append("3", "UwU");
+  store.append("4", "Onii-Chan");
+  store.append("4", "Daisuki");
+  assert.equal(store.get("1"), "");
+  assert.equal(store.get("2"), "SISTER");
+  assert.equal(store.get("3"), "UwU");
+  assert.equal(store.get("4"), "Onii-ChanDaisuki");
+});
+
+test("append adds to the end of the existing value, never the start", () => {
+  const store = new KVStore();
+  store.set("k", "head");
+  store.append("k", "-tail");
+  assert.equal(store.get("k"), "head-tail");
+});
+
+test("del removes the key: a second del and a later get both return empty", () => {
+  const store = new KVStore();
+  store.set("k", "v");
+  assert.equal(store.del("k"), "v");
+  assert.equal(store.del("k"), "");
+  assert.equal(store.strln("k"), 0);
+});
