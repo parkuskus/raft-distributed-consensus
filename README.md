@@ -11,6 +11,7 @@ A distributed in-memory key-value store built with TypeScript and Node.js. It us
 - Ordered write transactions containing `set`, `append`, and `del` in one committed log entry.
 - Key-value commands include `ping`, `get`, `set`, `strln`, `del`, and `append`. The client also accepts `strlen` as an alias for `strln`.
 - Client-side redirects from followers to the known leader, with safe retries using client IDs and sequence numbers.
+- A live web monitor shows node roles, leader/quorum status, terms, committed indexes, and recent heartbeats.
 - Membership changes use learner admission and joint consensus. Nodes can be added or removed after the cluster starts.
 - Persistent Raft state per node, allowing restart and log catch-up.
 - Durable log compaction with snapshots and snapshot transfer to lagging nodes.
@@ -70,6 +71,8 @@ Invoke-RestMethod -Uri http://127.0.0.1:7001/client/execute -Method Post -Conten
 A follower responds with `NOT_LEADER` and the leader address. The client follows the redirect. The leader returns `PONG` when it can confirm a quorum.
 
 In the web client, enter one write command per line in the transaction field and select Run transaction. For example, enter `set("k", "A")` and `append("k", "B")` on separate lines. The cluster commits both writes as one log entry and returns an ordered array of results. A `NO_QUORUM` response leaves the outcome unknown, so retry the same pending transaction instead of creating a new request.
+
+The topology view checks node status automatically every five seconds by default. It shows each node's Raft role, current term, commit index, heartbeat age, and whether the Leader can confirm quorum. Adjust the refresh interval and packet animation from Settings, pause automatic updates, or select Refresh status to check immediately. Starting or stopping containers and changing network delay remain Docker/terminal operations.
 
 After 256 newly applied entries, the server replaces the committed prefix with a durable snapshot of values, client results, and membership. The browser shows the snapshot index and term alongside the retained suffix when you request the log. Earlier entries are no longer available from `request_log`. A lagging node installs the snapshot before replicating later entries. Follow the browser and Docker walkthrough in [docs/demo.md](docs/demo.md) to check this behavior without clearing existing state.
 

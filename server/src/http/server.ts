@@ -11,6 +11,7 @@ import type {
   InstallSnapshotRequest,
   InstallSnapshotResponse,
   NodeAddress,
+  NodeStatusResponse,
   RequestLogResponse,
   RequestVoteRequest,
   RequestVoteResponse,
@@ -25,6 +26,7 @@ export type HttpHandlers = {
   requestVote: (request: RequestVoteRequest) => MaybePromise<RequestVoteResponse>;
   execute: (request: ExecuteRequest) => MaybePromise<ClientResponse<unknown>>;
   requestLog: () => MaybePromise<RequestLogResponse>;
+  status?: () => MaybePromise<NodeStatusResponse>;
   join: (request: ClusterChangeRequest) => MaybePromise<ClusterChangeResponse>;
   add: (request: ClusterChangeRequest) => MaybePromise<ClusterChangeResponse>;
   remove: (request: ClusterChangeRequest) => MaybePromise<ClusterChangeResponse>;
@@ -110,6 +112,10 @@ export function createHttpServer(handlers: HttpHandlers): Server {
       method: "POST", validate: validators.clusterChange,
       handle: (body) => handlers.remove(body as ClusterChangeRequest),
     },
+  };
+  if (handlers.status) routes["GET /client/status"] = {
+    method: "GET",
+    handle: () => handlers.status!(),
   };
   if (handlers.admitLearner) routes["POST /raft/admit-learner"] = {
     method: "POST", validate: isAdmitLearnerRequest,

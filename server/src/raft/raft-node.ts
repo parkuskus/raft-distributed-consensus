@@ -13,6 +13,7 @@ import type {
   LogEntry,
   NodeAddress,
   NodeRole,
+  NodeStatusResponse,
   RequestLogResponse,
   RequestVoteRequest,
   RequestVoteResponse,
@@ -86,6 +87,7 @@ export class RaftNode {
   private readonly waiters = new Map<number, Set<ApplyWaiter>>();
   leaderAddress: NodeAddress | null = null;
   lastHeartbeatAt: number | null = null;
+  private lastHeartbeatSentAt: number | null = null;
 
   constructor(options: RaftNodeOptions) {
     if (!isNodeList(options.nodes) || (!options.learner && !options.nodes.some((node) => node.id === options.address.id))) {
@@ -164,6 +166,27 @@ export class RaftNode {
 
   get joinRequest(): ClusterChangeRequest {
     return { address: this.address, learner: Boolean(this.state.learner), admissionIndex: this.state.admissionIndex };
+  }
+
+  status(): NodeStatusResponse {
+    const isLeader = this.currentRole === "LEADER";
+    const heartbeatAt = isLeader ? this.lastHeartbeatSentAt : this.lastHeartbeatAt;
+    return {
+      address: { ...this.address },
+      role: this.currentRole,
+      term: this.currentTerm,
+      leader: this.leaderAddress ? { ...this.leaderAddress } : null,
+      commitIndex: this.commitIndex,
+      lastApplied: this.lastApplied,
+      lastLogIndex: this.lastIndex,
+      snapshotIndex: this.snapshotIndex,
+      snapshotTerm: this.snapshotTerm,
+      configuration: this.configuration,
+      heartbeat: heartbeatAt === null ? null : {
+        direction: isLeader ? "sent" : "received",
+        at: heartbeatAt,
+      },
+    };
   }
 
   private get canVote(): boolean { return !this.state.learner && this.isVoter(this.address.id); }
@@ -445,6 +468,7 @@ export class RaftNode {
     if (request.term < this.currentTerm || nodeListKey(request.initialNodes) !== nodeListKey(this.initialNodes)) return reject();
     if (request.term > this.currentTerm) this.persist({ ...this.state, currentTerm: request.term, votedFor: null });
     this.becomeFollower(request.leaderId);
+    this.lastHeartbeatAt = Date.now();
     if (request.snapshotIndex <= this.state.commitIndex) return reject();
     const compatible = this.termAt(request.snapshotIndex) === request.snapshotTerm;
     const log = compatible ? this.state.log.filter((entry) => entry.index > request.snapshotIndex) : [];
@@ -869,6 +893,7 @@ export class RaftNode {
 
   private async sendAppendEntries(peer: NodeAddress): Promise<SendOutcome> {
     const term = this.currentTerm;
+    if (this.currentRole === "LEADER") this.lastHeartbeatSentAt = Date.now();
     const nextIndex = Math.min(this.nextIndex.get(peer.id) ?? 1, this.lastIndex + 1);
     if (nextIndex <= this.snapshotIndex) {
       const request: InstallSnapshotRequest = { term, leaderId: this.address.id,

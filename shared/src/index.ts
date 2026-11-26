@@ -77,6 +77,20 @@ export type RequestLogResponse = ClientResponse<{
   snapshotTerm?: number;
 }>;
 
+export type NodeStatusResponse = {
+  address: NodeAddress;
+  role: NodeRole;
+  term: number;
+  leader: NodeAddress | null;
+  commitIndex: number;
+  lastApplied: number;
+  lastLogIndex: number;
+  snapshotIndex: number;
+  snapshotTerm: number;
+  configuration: ClusterConfiguration;
+  heartbeat: { direction: "sent" | "received"; at: number } | null;
+};
+
 export type ClusterChangeRequest = { address: NodeAddress; learner?: boolean; admissionIndex?: number };
 export type ClusterChangeResponse = ClientResponse<{
   phase?: "learner" | "joint" | "final";
@@ -154,6 +168,19 @@ export function isClusterConfiguration(value: unknown): value is ClusterConfigur
     addresses.set(node.id, node);
   }
   return isNodeList([...addresses.values()]);
+}
+
+export function isNodeStatusResponse(value: unknown): value is NodeStatusResponse {
+  if (!isRecord(value) || !isNodeAddress(value.address) ||
+      !["LEADER", "FOLLOWER", "CANDIDATE", "LEARNER"].includes(String(value.role)) ||
+      !isNonNegativeInteger(value.term) ||
+      !(value.leader === null || isNodeAddress(value.leader)) ||
+      !isNonNegativeInteger(value.commitIndex) || !isNonNegativeInteger(value.lastApplied) ||
+      !isNonNegativeInteger(value.lastLogIndex) || !isNonNegativeInteger(value.snapshotIndex) ||
+      !isNonNegativeInteger(value.snapshotTerm) || !isClusterConfiguration(value.configuration)) return false;
+  if (value.heartbeat === null) return true;
+  return isRecord(value.heartbeat) && ["sent", "received"].includes(String(value.heartbeat.direction)) &&
+    isNonNegativeInteger(value.heartbeat.at);
 }
 
 export function isAdmitLearnerRequest(value: unknown): value is AdmitLearnerRequest {

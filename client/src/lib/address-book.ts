@@ -17,6 +17,12 @@ export function isValidEndpoint(node: NodeEndpoint): boolean {
   }
 }
 
+export function usableNodes(nodes: NodeEndpoint[]): NodeEndpoint[] {
+  const idCounts = new Map<string, number>();
+  for (const node of nodes) idCounts.set(node.id, (idCounts.get(node.id) ?? 0) + 1);
+  return nodes.filter((node) => isValidEndpoint(node) && idCounts.get(node.id) === 1);
+}
+
 export function loadNodes(storage: Pick<Storage, "getItem"> | null): NodeEndpoint[] {
   try {
     const stored: unknown = JSON.parse(storage?.getItem(STORAGE_KEY) ?? "null");

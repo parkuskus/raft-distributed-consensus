@@ -21,6 +21,7 @@ const server = createHttpServer({
   requestVote: (request) => raft.handleRequestVote(request),
   execute: (request) => raft.execute(request),
   requestLog: () => raft.requestLog(),
+  status: () => raft.status(),
   join: (request) => raft.join(request),
   add: (request) => raft.add(request),
   remove: (request) => raft.remove(request),
