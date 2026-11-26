@@ -233,3 +233,46 @@ test("heartbeats keep resetting the Follower election timer", async () => {
     await waitFor(() => follower.node.role === "CANDIDATE");
   });
 });
+
+// Spec 2.1 #8: every server action is logged to the terminal; the demo must show heartbeats and the Leader.
+test("heartbeat, election, replication and failover are all logged with node address, time and role", async () => {
+  const lines: string[] = [];
+  const originalLog = console.log;
+  console.log = (line?: unknown) => void lines.push(String(line));
+  try {
+    await withCluster(3, async (members) => {
+      for (const member of members) member.server = await listen(member.node);
+      await Promise.all(members.map((member) => member.node.start()));
+      await waitFor(() => stableLeader(members) !== undefined);
+      const leader = stableLeader(members)!;
+      const tag = (node: RaftNode) => `[${node.address.host}:${node.address.port}]`;
+      const linesOf = (node: RaftNode, from = 0) => lines.slice(from).filter((line) => line.startsWith(tag(node)));
+      const followers = members.map(({ node }) => node).filter((node) => node !== leader);
+
+      // Heartbeats: the Leader logs its side, and each Follower names the Leader it hears from.
+      await waitFor(() => linesOf(leader).some((line) => /heartbeat/i.test(line)) &&
+        followers.every((node) => linesOf(node).some((line) => /heartbeat/i.test(line) && line.includes(leader.address.id))));
+      assert.ok(linesOf(leader).some((line) => line.includes("[LEADER]")), "the Leader is identifiable from its own log");
+      assert.ok(linesOf(leader).some((line) => /election/i.test(line)), "the winning election is logged");
+
+      // Replication: the write is logged on every node, not only on the Leader.
+      assert.deepEqual(await leader.execute({ command: "set", args: ["logged-key", "v"], clientId: "log-test", seq: 1 }),
+        { ok: true, result: "OK" });
+      await waitFor(() => members.every(({ node }) => linesOf(node).some((line) => line.includes("logged-key"))));
+
+      // Failover: survivors log the new election and one of them logs as the new Leader.
+      const crashedAt = lines.length;
+      const crashed = members.find((member) => member.node === leader)!;
+      await shutdown(crashed);
+      const survivors = members.filter((member) => member !== crashed);
+      await waitFor(() => stableLeader(survivors) !== undefined);
+      const newLeader = stableLeader(survivors)!;
+      assert.ok(survivors.some(({ node }) => linesOf(node, crashedAt).some((line) => /election/i.test(line))));
+      assert.ok(linesOf(newLeader, crashedAt).some((line) => line.includes("[LEADER]")));
+    });
+  } finally {
+    console.log = originalLog;
+  }
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.match(line, /^\[[^\]]+:\d+\] \[\d{2}:\d{2}:\d{2}\] \[[A-Z]+\] \S/, line);
+});
