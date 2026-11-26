@@ -12,18 +12,22 @@ export type RpcResult<T> =
 export type RpcResponseValidator<T> = (value: unknown) => value is T;
 
 const LOOKUP_TTL_MS = 2_000;
-const lookups = new Map<string, { expires: number; address: Promise<string> }>();
+type Lookup = { address?: string; pending: Promise<string>; checkedAt?: number };
+const lookups = new Map<string, Lookup>();
 
-// One shared, briefly cached lookup per host: slow uncancellable lookups of dead peers must not starve the 4-thread pool.
+// One shared lookup per host. In Docker every lookup stalls ~4 s while a dead peer's name is resolving,
+// so a known address keeps being used while it is refreshed, and is dropped once the name stops resolving.
 function resolveHost(host: string): Promise<string> {
   if (isIP(host)) return Promise.resolve(host);
-  const cached = lookups.get(host);
-  if (cached && cached.expires > Date.now()) return cached.address;
-  const entry = { expires: Number.POSITIVE_INFINITY, address: dnsPromises.lookup(host).then(({ address }) => address) };
-  const expire = () => { entry.expires = Date.now() + LOOKUP_TTL_MS; };
-  entry.address.then(expire, expire);
-  lookups.set(host, entry);
-  return entry.address;
+  let entry = lookups.get(host);
+  if (!entry || (entry.checkedAt !== undefined && Date.now() - entry.checkedAt >= LOOKUP_TTL_MS)) {
+    const next: Lookup = { address: entry?.address, pending: dnsPromises.lookup(host).then(({ address }) => address) };
+    next.pending.then((address) => { next.address = address; }, () => { next.address = undefined; })
+      .finally(() => { next.checkedAt = Date.now(); });
+    lookups.set(host, next);
+    entry = next;
+  }
+  return entry.address === undefined ? entry.pending : Promise.resolve(entry.address);
 }
 
 function untilAborted(signal: AbortSignal): Promise<never> {
