@@ -49,19 +49,21 @@ npm ci
 
 Start the four initial Raft nodes.
 
+The Compose file uses fixed container names, a fixed network name, and fixed host ports. Changing only the Compose project name does not isolate a second cluster. Check for existing Raft containers before starting these services, and do not run `docker compose down -v` if you need to preserve node state.
+
 ```sh
 docker compose up --build -d node-1 node-2 node-3 node-4
 docker compose ps
 docker compose logs -f node-1 node-2 node-3 node-4
 ```
 
-In a separate terminal, start the web client and open [http://localhost:5173](http://localhost:5173).
+In a separate terminal, start the web client and open [the local client][client-url].
 
 ```sh
 npm run client
 ```
 
-The server ports are available on the host at `http://127.0.0.1:7001` through `http://127.0.0.1:7004`. For example, send a `ping` request from PowerShell.
+The server ports are available on `127.0.0.1` from 7001 through 7004. For example, send a `ping` request from PowerShell.
 
 ```powershell
 $body = @{ command = "ping"; args = @(); clientId = "demo"; seq = 1 } | ConvertTo-Json -Compress
@@ -86,11 +88,11 @@ docker compose config --quiet
 docker compose --profile membership-demo config --quiet
 ```
 
-For failover, replication, and membership scenarios, use the running client and follow the node logs. Do not remove Docker volumes if you need to preserve node state.
+For failover, replication, and membership scenarios, use the running client and follow the node logs.
 
 ### Network impairment (`tc`)
 
-In this Docker Compose setup, inter-node traffic uses the bridge interface `eth0`; the `lo` interface shown in the assignment example does not carry Raft RPC traffic here. Verify the peer route on each node, then use `eth0` consistently:
+In this Docker Compose setup, inter-node traffic uses the bridge interface `eth0`. The `lo` interface shown in the assignment example does not carry Raft RPC traffic here. Verify the peer route on each node, then use `eth0` consistently.
 
 ```sh
 for NODE in node-1 node-2 node-3 node-4; do
@@ -104,7 +106,7 @@ for NODE in node-1 node-2 node-3 node-4; do
 done
 ```
 
-After confirming the routes show `dev eth0`, apply impairment and check the increased RTT:
+After confirming the routes show `dev eth0`, apply impairment and check the increased RTT.
 
 ```sh
 IFACE=eth0
@@ -115,7 +117,7 @@ done
 docker compose exec -T node-1 ping -n -c 10 -W 2 node-2
 ```
 
-Remove the impairment from the same interface when finished:
+Remove the impairment from the same interface when finished.
 
 ```sh
 IFACE=eth0
@@ -124,7 +126,7 @@ for NODE in node-1 node-2 node-3 node-4; do
 done
 ```
 
-The assignment handout specifies `lo`; confirm through the course Q&A that using the Docker bridge interface is acceptable for the demo.
+The assignment handout specifies `lo`. Confirm through the course Q&A that using the Docker bridge interface is acceptable for the demo.
 
 ## Contributor
 
@@ -134,3 +136,5 @@ The assignment handout specifies `lo`; confirm through the course Q&A that using
 | Muhammad Aufar Rizqi Kusuma | 13524061 |
 | Bryan Pratama Putra Hendra | 13524067 |
 | Michael James Liman | 13524106 |
+
+[client-url]: http://localhost:5173
