@@ -1,3 +1,5 @@
+import { promises as dnsPromises } from "node:dns";
+import { isIP } from "node:net";
 import type { NodeAddress } from "@raft/shared";
 
 export type RpcTransportError = {
@@ -9,6 +11,28 @@ export type RpcResult<T> =
   | { ok: false; error: RpcTransportError };
 export type RpcResponseValidator<T> = (value: unknown) => value is T;
 
+const LOOKUP_TTL_MS = 2_000;
+const lookups = new Map<string, { expires: number; address: Promise<string> }>();
+
+// One shared, briefly cached lookup per host: slow uncancellable lookups of dead peers must not starve the 4-thread pool.
+function resolveHost(host: string): Promise<string> {
+  if (isIP(host)) return Promise.resolve(host);
+  const cached = lookups.get(host);
+  if (cached && cached.expires > Date.now()) return cached.address;
+  const entry = { expires: Number.POSITIVE_INFINITY, address: dnsPromises.lookup(host).then(({ address }) => address) };
+  const expire = () => { entry.expires = Date.now() + LOOKUP_TTL_MS; };
+  entry.address.then(expire, expire);
+  lookups.set(host, entry);
+  return entry.address;
+}
+
+function untilAborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+}
+
 export async function rpc<T>(
   address: NodeAddress,
   method: "GET" | "POST",
@@ -18,9 +42,6 @@ export async function rpc<T>(
   timeoutMs = 1000,
   externalSignal?: AbortSignal,
 ): Promise<RpcResult<T>> {
-  const hostname = address.host.includes(":") && !address.host.startsWith("[")
-    ? `[${address.host}]`
-    : address.host;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const controller = externalSignal ? new AbortController() : undefined;
   const abortExternal = () => controller?.abort(externalSignal?.reason);
@@ -30,12 +51,15 @@ export async function rpc<T>(
     timeoutSignal.addEventListener("abort", abortTimeout, { once: true });
     if (externalSignal!.aborted) abortExternal();
   }
+  const signal = controller?.signal ?? timeoutSignal;
   try {
+    const ip = await Promise.race([resolveHost(address.host.replace(/^\[(.*)\]$/, "$1")), untilAborted(signal)]);
+    const hostname = isIP(ip) === 6 ? `[${ip}]` : ip;
     const response = await fetch(`http://${hostname}:${address.port}${path}`, {
       method,
       headers: body === undefined ? undefined : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: controller?.signal ?? timeoutSignal,
+      signal,
     });
     if (!response.ok) {
       return {

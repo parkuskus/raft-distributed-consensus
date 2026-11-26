@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { promises as dnsPromises } from "node:dns";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,7 @@ function fixture(context: TestContext, vote: (peer: string, request: RequestVote
   const firstReplication = deferred<void>();
 
   // Control response order without wall-clock delays or changing the real RPC client.
+  context.mock.method(dnsPromises, "lookup", async (host: string) => ({ address: host, family: 4 }));
   context.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
     const url = new URL(input);
     if (url.pathname === "/raft/request-vote") {
