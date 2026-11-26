@@ -532,7 +532,14 @@ export class RaftNode {
       const existing = configuration.voters.find((node) => node.id === request.address.id);
       if (existing && !sameAddress(existing, request.address)) return { ok: false, error: "ADDRESS_CONFLICT" };
       if (operation === "remove") {
-        if (!existing) return { ok: true, result: { phase: "final" } };
+        if (!existing) {
+          if (this.learners.delete(request.address.id)) {
+            this.nextIndex.delete(request.address.id);
+            this.matchIndex.delete(request.address.id);
+            logAction(this.address, this.currentRole, `dropped learner ${request.address.id}`);
+          }
+          return { ok: true, result: { phase: "final" } };
+        }
         if (configuration.voters.length === 1) return { ok: false, error: "LAST_VOTER" };
         return this.transition(configuration.voters.filter((node) => node.id !== request.address.id), term);
       }
